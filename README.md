@@ -21,6 +21,19 @@ python manage.py createsuperuser   # becomes a SUPER_ADMIN
 python manage.py runserver
 ```
 
+Load demo data (empty database only; prints the demo logins):
+
+```bash
+python manage.py seed_demo
+```
+
+It creates one account per role (password `ashesi-demo-2026` unless you pass `--password`),
+4 football and 4 basketball teams with squads, a league per sport with results, a football match
+that is LIVE with a running clock, upcoming fixtures, a two-legged cup, news and awards.
+
+Interactive API docs (Swagger) are at <http://localhost:8000/api/v1/docs/>; the raw OpenAPI
+schema is at `/api/v1/schema/` (import it into Postman to get a ready-made collection).
+
 Run the tests and linter:
 
 ```bash
@@ -62,7 +75,7 @@ Wherever `?sport=` is accepted it takes an id or a slug (`football`).
 ### Auth
 | Method | Path | Notes |
 |---|---|---|
-| POST | `auth/login/` | `{email, password}` → `{access, refresh, user}` |
+| POST | `auth/login/` | `{email, password}` → `{access, refresh, user}`; limited to 10 attempts/min per IP |
 | POST | `auth/refresh/` | `{refresh}` → `{access}` |
 | GET | `auth/me/` | current user |
 | POST | `auth/change-password/` | `{current_password, new_password}` |
@@ -84,6 +97,7 @@ Wherever `?sport=` is accepted it takes an id or a slug (`football`).
 | `competitions/?sport=&status=&competition_type=` | create copies rules, points and ranking rules from the sport |
 | `competitions/{id}/` | detail includes teams, ranking rules, stages, groups, ties |
 | `GET competitions/{id}/standings/` | one table per group, or one league table |
+| `GET competitions/{id}/bracket/` | knockout stages → ties → legs, with aggregate scores |
 | `GET competitions/{id}/top-scorers/?limit=` | |
 | `PUT competitions/{id}/ranking-rules/` | `{criteria: ["POINTS", "HEAD_TO_HEAD_POINTS", ...]}` |
 | `competition-teams/` | register / unregister teams |
@@ -121,9 +135,11 @@ locally without polling every second. Events carry a `time_label` such as `23'`,
 |---|---|
 | `news/?sport=<slug\|general>`, `news/{slug}/` | public sees PUBLISHED only; set `status: "PUBLISHED"` to publish |
 | `awards/?sport=&player=&team=&competition=&match=` | |
+| `dashboard/` | Admin (their sport) / Super Admin (`?sport=` optional): live now, today, unassigned matches, recent news |
 | `users/` | Super Admin; no delete, set `is_active: false` |
 | `audit-logs/?entity_type=&entity_id=&user=&action=` | Super Admin, read-only |
-| `health/` | |
+| `health/` | for uptime checks |
+| `docs/`, `redoc/`, `schema/` | API documentation |
 
 ### Errors
 
@@ -131,3 +147,22 @@ locally without polling every second. Events carry a `time_label` such as `23'`,
   `{detail, db_error}`.
 * `401`: not logged in. `403`: logged in but out of scope (wrong sport, not assigned, finished match).
 * `409`: tried to delete something that has history; deactivate, end or cancel it instead.
+
+## Deployment
+
+The repo is ready for any platform that runs a Python web process with a PostgreSQL database
+(Render, Railway, Koyeb, Fly.io, a VPS...).
+
+* **Build command:** `./build.sh` (installs packages, collects static files, runs migrations)
+* **Start command:** see `Procfile`: `gunicorn config.wsgi`
+* **Environment variables:** `DJANGO_SECRET_KEY` (required), `DJANGO_DEBUG=False`,
+  `DJANGO_ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (the React app's URL),
+  `CSRF_TRUSTED_ORIGINS` (the backend's own https URL, for the admin site), and
+  `DATABASE_SSL_REQUIRE=True` if the database needs SSL.
+* After the first deploy, create the first account with `python manage.py createsuperuser`.
+
+With `DEBUG` off the app redirects to HTTPS, sets secure cookies and HSTS, and serves static
+files itself via WhiteNoise. `python manage.py check --deploy` passes.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs ruff, a migrations check, schema validation and
+the full test suite against PostgreSQL on every push.
