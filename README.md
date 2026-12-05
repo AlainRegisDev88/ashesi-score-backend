@@ -34,6 +34,19 @@ that is LIVE with a running clock, upcoming fixtures, a two-legged cup, news and
 Interactive API docs (Swagger) are at <http://localhost:8000/api/v1/docs/>; the raw OpenAPI
 schema is at `/api/v1/schema/` (import it into Postman to get a ready-made collection).
 
+### Testing the API with Postman
+
+`postman/AshesiScore.postman_collection.json` is a ready-made match-day walkthrough
+(36 requests, 57 checks): public pages, a reporter running the live match (clock, goal,
+void, full time), the admin dashboard and bracket, and the super admin audit log. Each
+request saves the tokens and ids the next one needs, so nothing has to be typed in.
+
+1. `python manage.py seed_demo` on an empty database, then `python manage.py runserver`.
+2. In Postman: **Import** the collection file, then open it and click **Run**.
+
+The run finishes the live match, so reseed (drop and recreate the database, `migrate`,
+`seed_demo`) before running it again. From the terminal: `npx newman run postman/AshesiScore.postman_collection.json`.
+
 Run the tests and linter:
 
 ```bash
