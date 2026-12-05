@@ -1,7 +1,9 @@
+from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from core.audit import AuditedViewSetMixin, log_action, snapshot
@@ -13,15 +15,21 @@ from .serializers import ChangePasswordSerializer, LoginSerializer, MeSerializer
 
 
 class LoginView(TokenObtainPairView):
+    """Rate-limited per IP (LOGIN_THROTTLE_RATE, default 10/min) to slow password guessing."""
+
     serializer_class = LoginSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
 
+@extend_schema(responses=MeSerializer, tags=["auth"])
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def me(request):
     return Response(MeSerializer(request.user).data)
 
 
+@extend_schema(request=ChangePasswordSerializer, responses={204: None}, tags=["auth"])
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def change_password(request):

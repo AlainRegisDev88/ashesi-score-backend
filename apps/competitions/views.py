@@ -1,4 +1,6 @@
 from django.db import transaction
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -56,16 +58,61 @@ class CompetitionViewSet(SportParamMixin, ScopedViewSet):
     def sport_id_for(self, data, instance=None):
         return data["sport"].id if "sport" in data else instance.sport_id
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get"])
     def standings(self, request, pk=None):
         return Response(competition_standings(self.get_object()))
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get"], url_path="top-scorers")
     def top_scorers(self, request, pk=None):
         comp = self.get_object()
         limit = min(int(request.query_params.get("limit", 20)), 100)
         return Response(top_scorers(competition_id=comp.id, limit=limit))
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["get"])
+    def bracket(self, request, pk=None):
+        """Knockout stages as columns of ties, each with its legs and aggregate (UI Spec 2.7)."""
+        comp = self.get_object()
+        stages = (comp.stages.filter(stage_type=CompetitionStage.StageType.KNOCKOUT)
+                  .prefetch_related("knockout_ties__home_team", "knockout_ties__away_team",
+                                    "knockout_ties__winner_team", "knockout_ties__matches"))
+        chip = lambda t: {"id": t.id, "name": t.name, "short_name": t.short_name,  # noqa: E731
+                          "slug": t.slug, "logo": t.logo} if t else None
+        out = []
+        for stage in stages:
+            ties = []
+            for tie in stage.knockout_ties.all():
+                legs = sorted(tie.matches.all(), key=lambda m: (m.leg_number or 0, m.scheduled_at))
+                aggregate = None
+                if tie.home_team_id and tie.away_team_id and legs:
+                    aggregate = {"home": 0, "away": 0}
+                    for m in legs:
+                        if m.status in ("LIVE", "FINISHED"):
+                            for team_id, goals in ((m.home_team_id, m.home_score),
+                                                   (m.away_team_id, m.away_score)):
+                                side = "home" if team_id == tie.home_team_id else "away"
+                                aggregate[side] += goals
+                ties.append({
+                    "id": tie.id, "slot": tie.slot,
+                    "home_team": chip(tie.home_team), "away_team": chip(tie.away_team),
+                    "winner_team": chip(tie.winner_team),
+                    "advances_to_tie": tie.advances_to_tie_id, "advances_to_slot": tie.advances_to_slot,
+                    "aggregate": aggregate,
+                    "legs": [{"match": m.id, "leg_number": m.leg_number, "status": m.status,
+                              "scheduled_at": m.scheduled_at, "home_team": m.home_team_id,
+                              "away_team": m.away_team_id,
+                              "home_score": m.home_score if m.status in ("LIVE", "FINISHED") else None,
+                              "away_score": m.away_score if m.status in ("LIVE", "FINISHED") else None,
+                              "home_shootout_score": m.home_shootout_score,
+                              "away_shootout_score": m.away_shootout_score} for m in legs],
+                })
+            out.append({"id": stage.id, "name": stage.name, "sequence": stage.sequence,
+                        "two_legged": stage.two_legged, "ties": ties})
+        return Response({"competition": comp.id, "stages": out})
+
+    @extend_schema(request=RankingRulesReplaceSerializer, responses=RankingRuleSerializer(many=True))
     @action(detail=True, methods=["put"], url_path="ranking-rules")
     def replace_ranking_rules(self, request, pk=None):
         """Replace the competition's ordered tie-break list in one call."""

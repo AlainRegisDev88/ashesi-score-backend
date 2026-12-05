@@ -17,7 +17,7 @@ class NewsArticleSerializer(serializers.ModelSerializer):
                   "cover_image", "status", "published_at", "created_at", "updated_at"]
         read_only_fields = ["author", "published_at", "created_at", "updated_at"]
 
-    def get_author_name(self, obj):
+    def get_author_name(self, obj) -> str:
         return f"{obj.author.first_name} {obj.author.last_name}".strip() or obj.author.email
 
     def validate(self, attrs):

@@ -45,6 +45,6 @@ class SportDetailSerializer(SportSerializer):
     class Meta(SportSerializer.Meta):
         fields = SportSerializer.Meta.fields + ["positions", "event_types", "ranking_rule_templates"]
 
-    def get_ranking_rule_templates(self, obj):
+    def get_ranking_rule_templates(self, obj) -> list[dict]:
         return [{"id": r.id, "priority": r.priority, "criterion": r.criterion}
                 for r in obj.ranking_rule_templates.all()]

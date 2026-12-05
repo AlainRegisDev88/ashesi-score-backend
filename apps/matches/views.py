@@ -1,6 +1,8 @@
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -134,6 +136,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
 
     # ---------------------------------------------------------------- live actions
 
+    @extend_schema(request=StatusSerializer, responses=MatchDetailSerializer)
     @action(detail=True, methods=["post"], url_path="status")
     def change_status(self, request, pk=None):
         s = StatusSerializer(data=request.data)
@@ -142,6 +145,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
                                        s.validated_data.get("scheduled_at"))
         return self._respond(match)
 
+    @extend_schema(request=ScoreSerializer, responses=MatchDetailSerializer)
     @action(detail=True, methods=["put"], url_path="score")
     def score(self, request, pk=None):
         s = ScoreSerializer(data=request.data)
@@ -149,6 +153,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
         match = services.set_score(request.user, self.get_object().pk, s.validated_data)
         return self._respond(match)
 
+    @extend_schema(request=ClockActionSerializer, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get", "post"], url_path="clock")
     def clock(self, request, pk=None):
         match = self.get_object()
@@ -163,6 +168,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
                                              s.validated_data.get("seconds"))
         return Response(services.clock_state(match, clock))
 
+    @extend_schema(request=LineupWriteSerializer, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get", "put"], url_path="lineups")
     def lineups(self, request, pk=None):
         match = self.get_object()
@@ -175,6 +181,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
                 "lineup_entries__player", "lineup_entries__position").get(pk=match.pk)
         return Response(lineups_payload(match))
 
+    @extend_schema(request=EventWriteSerializer, responses=MatchEventSerializer(many=True))
     @action(detail=True, methods=["get", "post"], url_path="events")
     def events(self, request, pk=None):
         match = self.get_object()
@@ -190,6 +197,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
             events = events.filter(is_voided=False)
         return Response(MatchEventSerializer(events, many=True).data)
 
+    @extend_schema(request=None, responses=MatchEventSerializer)
     @action(detail=True, methods=["post"], url_path=r"events/(?P<event_id>\d+)/void")
     def void_event(self, request, pk=None, event_id=None):
         match = self.get_object()
@@ -198,6 +206,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
                                                   "match__sport").get(pk=event.pk)
         return Response(MatchEventSerializer(event).data)
 
+    @extend_schema(request=ReporterAssignSerializer, responses=MatchDetailSerializer)
     @action(detail=True, methods=["post"], url_path="reporters")
     def add_reporter(self, request, pk=None):
         match = self.get_object()
@@ -212,6 +221,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
             log_action(request.user, AuditLog.Action.CREATE, row, after=snapshot(row))
         return self._respond(match, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
+    @extend_schema(request=None, responses={204: None})
     @action(detail=True, methods=["delete"], url_path=r"reporters/(?P<user_id>\d+)")
     def remove_reporter(self, request, pk=None, user_id=None):
         match = self.get_object()

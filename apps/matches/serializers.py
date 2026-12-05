@@ -1,3 +1,4 @@
+
 from rest_framework import serializers
 
 from accounts.models import User
@@ -37,13 +38,13 @@ class MatchEventSerializer(serializers.ModelSerializer):
                   "clock_seconds", "time_label", "is_voided", "created_at", "created_by",
                   "voided_at", "voided_by"]
 
-    def get_event_type(self, obj):
+    def get_event_type(self, obj) -> dict:
         et = obj.event_type
         return {"id": et.id, "code": et.code, "name": et.name, "points": et.points,
                 "credits_opponent": et.credits_opponent, "is_shootout": et.is_shootout,
                 "related_player_role": et.related_player_role}
 
-    def get_time_label(self, obj):
+    def get_time_label(self, obj) -> str:
         return services.event_time_label(obj.match, obj.period, obj.clock_seconds)
 
 
@@ -55,7 +56,7 @@ class LineupEntrySerializer(serializers.ModelSerializer):
         model = LineupEntry
         fields = ["id", "player", "position", "jersey_number", "is_starter"]
 
-    def get_position(self, obj):
+    def get_position(self, obj) -> dict | None:
         return {"id": obj.position.id, "code": obj.position.code, "name": obj.position.name} \
             if obj.position else None
 
@@ -91,16 +92,16 @@ class MatchListSerializer(serializers.ModelSerializer):
                   "leg_number", "home_team", "away_team", "venue", "scheduled_at", "status",
                   "coverage_tier", "score", "winner_team_id", "clock", "started_at", "finished_at"]
 
-    def get_sport(self, obj):
+    def get_sport(self, obj) -> dict:
         s = obj.sport
         return {"id": s.id, "name": s.name, "slug": s.slug, "clock_direction": s.clock_direction,
                 "period_label": s.period_label}
 
-    def get_competition(self, obj):
+    def get_competition(self, obj) -> dict | None:
         c = obj.competition
         return {"id": c.id, "name": c.name, "competition_type": c.competition_type} if c else None
 
-    def get_score(self, obj):
+    def get_score(self, obj) -> dict | None:
         # RESULTS_ONLY: nothing is shown until the match is finished.
         if obj.coverage_tier == CoverageTier.RESULTS_ONLY and obj.status != Match.Status.FINISHED:
             return None
@@ -109,7 +110,7 @@ class MatchListSerializer(serializers.ModelSerializer):
         return {"home": obj.home_score, "away": obj.away_score,
                 "home_shootout": obj.home_shootout_score, "away_shootout": obj.away_shootout_score}
 
-    def get_clock(self, obj):
+    def get_clock(self, obj) -> dict | None:
         if obj.coverage_tier != CoverageTier.FULL_LIVE or obj.status != Match.Status.LIVE:
             return None
         clock = getattr(obj, "clock", None)
@@ -130,10 +131,10 @@ class MatchDetailSerializer(MatchListSerializer):
         fields = MatchListSerializer.Meta.fields + [
             "rules", "stage_detail", "aggregate", "events", "lineups", "reporters"]
 
-    def get_rules(self, obj):
+    def get_rules(self, obj) -> dict:
         return obj.rules_dict()
 
-    def get_stage_detail(self, obj):
+    def get_stage_detail(self, obj) -> dict | None:
         if not obj.stage_id:
             return None
         return {"stage": {"id": obj.stage.id, "name": obj.stage.name,
@@ -141,7 +142,7 @@ class MatchDetailSerializer(MatchListSerializer):
                 "group": {"id": obj.group.id, "name": obj.group.name} if obj.group_id else None,
                 "knockout_tie": obj.knockout_tie_id}
 
-    def get_aggregate(self, obj):
+    def get_aggregate(self, obj) -> dict | None:
         """Aggregate score for the second leg of a two-legged tie."""
         if not (obj.knockout_tie_id and obj.leg_number == 2):
             return None
@@ -151,18 +152,18 @@ class MatchDetailSerializer(MatchListSerializer):
             totals[m.away_team_id] = totals.get(m.away_team_id, 0) + m.away_score
         return {"home": totals[obj.home_team_id], "away": totals[obj.away_team_id]}
 
-    def get_events(self, obj):
+    def get_events(self, obj) -> list[dict] | None:
         if obj.coverage_tier != CoverageTier.FULL_LIVE:
             return None
         events = [e for e in obj.events.all() if not e.is_voided]
         return MatchEventSerializer(events, many=True).data
 
-    def get_lineups(self, obj):
+    def get_lineups(self, obj) -> dict | None:
         if obj.coverage_tier == CoverageTier.RESULTS_ONLY:
             return None
         return lineups_payload(obj)
 
-    def get_reporters(self, obj):
+    def get_reporters(self, obj) -> list[dict] | None:
         request = self.context.get("request")
         if not (request and is_staff_of(request.user, obj.sport_id)):
             return None

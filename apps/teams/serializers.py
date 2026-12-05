@@ -1,3 +1,4 @@
+
 from rest_framework import serializers
 
 from sports.models import Position
@@ -34,7 +35,7 @@ class TeamSerializer(serializers.ModelSerializer):
         fields = ["id", "sport", "sport_slug", "name", "short_name", "slug", "logo", "is_active",
                   "manager"]
 
-    def get_manager(self, obj):
+    def get_manager(self, obj) -> dict | None:
         manager = getattr(obj, "manager", None)
         if manager is None:
             return None
@@ -79,7 +80,7 @@ class PlayerSerializer(serializers.ModelSerializer):
         model = Player
         fields = ["id", "first_name", "last_name", "slug", "photo", "is_active", "current_teams"]
 
-    def get_current_teams(self, obj):
+    def get_current_teams(self, obj) -> list[dict]:
         rows = [m for m in obj.squad_memberships.all() if m.end_date is None]
         return [{"sport": m.sport_id, "team": TeamChipSerializer(m.team).data,
                  "position": m.position.code, "jersey_number": m.jersey_number,

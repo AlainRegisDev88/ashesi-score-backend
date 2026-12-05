@@ -13,6 +13,14 @@ from teams.models import Player, SquadMembership, Team
 PASSWORD = "Str0ng-pass-123"
 
 
+@pytest.fixture(autouse=True)
+def clear_cache():
+    """Throttle counters live in the cache; start every test fresh."""
+    from django.core.cache import cache
+
+    cache.clear()
+
+
 @pytest.fixture
 def football(db):
     return Sport.objects.get(slug="football")

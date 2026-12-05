@@ -1,5 +1,7 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -32,6 +34,7 @@ class TeamViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         return self.filter_by_sport(super().get_queryset())
 
+    @extend_schema(responses=SquadMembershipSerializer(many=True))
     @action(detail=True, methods=["get"])
     def squad(self, request, slug=None):
         team = self.get_object()
@@ -39,6 +42,7 @@ class TeamViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
                 .select_related("player", "position", "team").order_by("position_id", "jersey_number"))
         return Response(SquadMembershipSerializer(rows, many=True).data)
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get"])
     def stats(self, request, slug=None):
         team = self.get_object()
@@ -76,12 +80,14 @@ class PlayerViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
             qs = qs.filter(**current, squad_memberships__position__code=params["position"])
         return qs.distinct()
 
+    @extend_schema(responses=SquadMembershipSerializer(many=True))
     @action(detail=True, methods=["get"])
     def career(self, request, slug=None):
         player = self.get_object()
         rows = player.squad_memberships.select_related("team", "position").order_by("-start_date")
         return Response(SquadMembershipSerializer(rows, many=True).data)
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get"])
     def stats(self, request, slug=None):
         player = self.get_object()
@@ -93,6 +99,7 @@ class PlayerViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
             include_friendlies=p.get("include_friendlies", "true").lower() != "false",
         ))
 
+    @extend_schema(request=TransferSerializer, responses=SquadMembershipSerializer)
     @action(detail=True, methods=["post"])
     def transfer(self, request, slug=None):
         player = self.get_object()
@@ -122,6 +129,7 @@ class PlayerViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
             log_action(request.user, AuditLog.Action.CREATE, new, after=snapshot(new))
         return Response(SquadMembershipSerializer(new).data, status=status.HTTP_201_CREATED)
 
+    @extend_schema(request=ReleaseSerializer, responses=SquadMembershipSerializer)
     @action(detail=True, methods=["post"])
     def release(self, request, slug=None):
         player = self.get_object()

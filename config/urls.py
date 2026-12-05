@@ -1,5 +1,8 @@
 from django.contrib import admin
 from django.urls import include, path
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -18,6 +21,7 @@ from competitions.views import (
 )
 from content.views import AwardViewSet, NewsArticleViewSet
 from core.views import AuditLogViewSet
+from matches.dashboard import dashboard
 from matches.views import MatchViewSet, VenueViewSet
 from sports.views import EventTypeViewSet, PositionViewSet, SportViewSet
 from teams.stats import top_scorers
@@ -46,6 +50,7 @@ router.register("users", UserViewSet, basename="user")
 router.register("audit-logs", AuditLogViewSet, basename="audit-log")
 
 
+@extend_schema(responses=OpenApiTypes.OBJECT, tags=["stats"])
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def top_scorers_view(request):
@@ -55,6 +60,7 @@ def top_scorers_view(request):
                                 limit=min(int(p.get("limit", 20)), 100)))
 
 
+@extend_schema(responses=OpenApiTypes.OBJECT, tags=["health"])
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def health(request):
@@ -68,6 +74,10 @@ api = [
     path("auth/change-password/", change_password, name="change-password"),
     path("top-scorers/", top_scorers_view, name="top-scorers"),
     path("health/", health, name="health"),
+    path("dashboard/", dashboard, name="dashboard"),
+    path("schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
+    path("redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
     path("", include(router.urls)),
 ]
 
