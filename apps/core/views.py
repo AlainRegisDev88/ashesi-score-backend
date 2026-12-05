@@ -1,10 +1,12 @@
 from rest_framework import viewsets
-from rest_framework.permissions import IsAdminUser
+
 from .models import AuditLog
+from .permissions import IsSuperAdmin
 from .serializers import AuditLogSerializer
 
-class AuditLogViewSet(viewsets.ReadOnlyModelViewSet): # Read only via API
-    queryset = AuditLog.objects.all().order_by('-created_at')
+
+class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = AuditLog.objects.select_related("user")
     serializer_class = AuditLogSerializer
-    permission_classes = [IsAdminUser]
-    filterset_fields = ['action', 'entity_type', 'user']
+    permission_classes = [IsSuperAdmin]
+    filterset_fields = ["action", "entity_type", "entity_id", "user"]
