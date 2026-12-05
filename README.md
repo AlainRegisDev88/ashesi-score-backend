@@ -31,7 +31,7 @@ It creates one account per role (password `ashesi-demo-2026` unless you pass `--
 4 football and 4 basketball teams with squads, a league per sport with results, a football match
 that is LIVE with a running clock, upcoming fixtures, a two-legged cup, news and awards.
 
-Interactive API docs (Swagger) are at <http://localhost:8000/api/v1/docs/>; the raw OpenAPI
+Interactive API docs (Swagger) are at <http://localhost:5050/api/v1/docs/>; the raw OpenAPI
 schema is at `/api/v1/schema/` (import it into Postman to get a ready-made collection).
 
 ### Testing the API with Postman
