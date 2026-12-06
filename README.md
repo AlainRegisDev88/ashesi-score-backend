@@ -172,7 +172,23 @@ The repo is ready for any platform that runs a Python web process with a Postgre
   `DJANGO_ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (the React app's URL),
   `CSRF_TRUSTED_ORIGINS` (the backend's own https URL, for the admin site), and
   `DATABASE_SSL_REQUIRE=True` if the database needs SSL.
-* After the first deploy, create the first account with `python manage.py createsuperuser`.
+* First account: set `DJANGO_SUPERUSER_EMAIL` and `DJANGO_SUPERUSER_PASSWORD` and the build creates
+  that Super Admin (once), or run `python manage.py createsuperuser` in a shell.
+* Demo data (optional): `SEED_DEMO=True` plus `SEED_DEMO_PASSWORD` loads it on the first build.
+
+### Render (one click)
+
+`render.yaml` is a Render Blueprint: a free web service plus a free PostgreSQL database.
+
+1. On <https://dashboard.render.com>: **New → Blueprint**, connect GitHub, pick this repo and the `main` branch.
+2. Fill in the values it asks for (Super Admin email and password; a demo password if you set
+   `SEED_DEMO=True`), then **Apply**. The first build takes a few minutes.
+3. The API is then at `https://<service-name>.onrender.com/api/v1/` (docs at `/api/v1/docs/`).
+   When the frontend is deployed, add its URL to `CORS_ALLOWED_ORIGINS` in the service's Environment tab.
+
+Free-plan notes: the web service sleeps after 15 minutes without traffic (the next request takes
+about a minute), and Render's free database expires after 30 days unless upgraded; for a longer-lived
+free database, point `DATABASE_URL` at e.g. Neon and set `DATABASE_SSL_REQUIRE=True`.
 
 With `DEBUG` off the app redirects to HTTPS, sets secure cookies and HSTS, and serves static
 files itself via WhiteNoise. `python manage.py check --deploy` passes.
