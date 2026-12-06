@@ -1,15 +1,22 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
+
 from .models import User
 
 
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
-    list_display = ("username", "email", "first_name", "last_name", "role", "sport_id", "is_active")
-    list_filter = ("role", "is_active", "sport_id")
-    search_fields = ("username", "email", "first_name", "last_name")
-    
-    # Add our custom fields to the admin fieldsets
-    fieldsets = UserAdmin.fieldsets + (
-        ('AshesiScore Permissions', {'fields': ('role', 'sport_id')}),
+    ordering = ("email",)
+    list_display = ("email", "first_name", "last_name", "role", "sport", "is_active")
+    list_filter = ("role", "is_active", "sport")
+    search_fields = ("email", "first_name", "last_name")
+    fieldsets = (
+        (None, {"fields": ("email", "password")}),
+        ("Profile", {"fields": ("first_name", "last_name")}),
+        ("AshesiScore role", {"fields": ("role", "sport", "is_active")}),
+        ("Dates", {"fields": ("last_login", "date_joined")}),
+    )
+    add_fieldsets = (
+        (None, {"classes": ("wide",),
+                "fields": ("email", "role", "sport", "password1", "password2")}),
     )

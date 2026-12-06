@@ -1,0 +1,38 @@
+# Render Blueprint: one web service + one PostgreSQL database.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo and branch.
+databases:
+  - name: ashesiscore-db
+    databaseName: ashesiscore
+    plan: free
+
+services:
+  - type: web
+    name: ashesiscore-api
+    runtime: python
+    plan: free
+    buildCommand: ./build.sh
+    startCommand: gunicorn config.wsgi --bind 0.0.0.0:$PORT --workers 2 --access-logfile -
+    healthCheckPath: /api/v1/health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ashesiscore-db
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: CORS_ALLOWED_ORIGINS
+        value: http://localhost:5173,http://localhost:3000
+      # Asked for when the Blueprint is created; used once to create the first Super Admin.
+      - key: DJANGO_SUPERUSER_EMAIL
+        sync: false
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      # Set SEED_DEMO=True (and a SEED_DEMO_PASSWORD) to load demo data on the first deploy.
+      - key: SEED_DEMO
+        value: "False"
+      - key: SEED_DEMO_PASSWORD
+        sync: false

@@ -1,0 +1,1022 @@
+{
+  "info": {
+    "_postman_id": "e62b14dc-423b-58a2-a75a-f53e003627a3",
+    "name": "AshesiScore - match day walkthrough",
+    "description": "Run with: Collection > Run. Needs a server with demo data (python manage.py seed_demo). Run it once per fresh seed: it finishes the live match.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:5050/api/v1"
+    },
+    {
+      "key": "password",
+      "value": "ashesi-demo-2026"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Public (no login)",
+      "description": "",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/health/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Football (positions, event types)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/sports/football/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has positions\", () => pm.expect(pm.response.json().positions.length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Live matches",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/?status=LIVE",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const m = pm.response.json().results[0];",
+                  "pm.test(\"a match is live (run seed_demo first)\", () => pm.expect(m).to.exist);",
+                  "pm.collectionVariables.set(\"matchId\", m.id);",
+                  "pm.collectionVariables.set(\"homeTeam\", m.home_team.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Match detail (score, clock, timeline, lineups)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/{{matchId}}/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"FULL_LIVE match has a clock and a timeline\", () => { pm.expect(d.clock).to.exist; pm.expect(d.events).to.be.an(\"array\"); });",
+                  "pm.collectionVariables.set(\"homeScoreBefore\", d.score.home);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Match clock",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/{{matchId}}/clock/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"clock is running\", () => pm.expect(pm.response.json().is_running).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lineups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/{{matchId}}/lineups/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const home = pm.response.json().home.starters;",
+                  "pm.test(\"11 home starters\", () => pm.expect(home.length).to.eql(11));",
+                  "pm.collectionVariables.set(\"scorer\", home[9].player.id);",
+                  "pm.collectionVariables.set(\"assister\", home[8].player.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Football event types",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/event-types/?sport=football",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const goal = pm.response.json().find(t => t.code === \"GOAL\");",
+                  "pm.collectionVariables.set(\"goalType\", goal.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upcoming fixtures",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/?sport=football&status=SCHEDULED",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Recent results",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/?sport=football&status=FINISHED&ordering=-scheduled_at",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has results\", () => pm.expect(pm.response.json().count).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Football leagues",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/competitions/?sport=football&competition_type=LEAGUE",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"leagueId\", pm.response.json().results[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "League table",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/competitions/{{leagueId}}/standings/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"4 teams in the table\", () => pm.expect(pm.response.json().tables[0].rows.length).to.eql(4));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Top scorers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/competitions/{{leagueId}}/top-scorers/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Football news (published only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/news/?sport=football",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"drafts are hidden\", () => pm.response.json().results.forEach(a => pm.expect(a.status).to.eql(\"PUBLISHED\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Writing without login is refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/clock/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"pause\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Reporter",
+      "description": "",
+      "item": [
+        {
+          "name": "Log in as football reporter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/auth/login/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"football.reporter@demo.ashesiscore\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"role is REPORTER\", () => pm.expect(r.user.role).to.eql(\"REPORTER\"));",
+                  "pm.collectionVariables.set(\"reporterToken\", r.access);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Who am I",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              }
+            ],
+            "url": "{{base_url}}/auth/me/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My assigned matches",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              }
+            ],
+            "url": "{{base_url}}/matches/?assigned=me",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"assigned to some matches\", () => pm.expect(pm.response.json().count).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pause the clock",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/clock/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"pause\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"clock stopped\", () => pm.expect(pm.response.json().is_running).to.be.false);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Correct the clock to 20:00",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/clock/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"set\",\n  \"seconds\": 1200\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"elapsed is 1200s\", () => pm.expect(pm.response.json().elapsed_seconds).to.eql(1200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Restart the clock",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/clock/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"start\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log a goal (time from the live clock)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/events/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_type\": {{goalType}},\n  \"team\": {{homeTeam}},\n  \"player\": {{scorer}},\n  \"related_player\": {{assister}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "const e = pm.response.json();",
+                  "pm.test(\"goal in the 2nd half\", () => pm.expect(e.period).to.eql(2));",
+                  "pm.collectionVariables.set(\"goalId\", e.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Score went up by one",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/{{matchId}}/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const before = Number(pm.collectionVariables.get(\"homeScoreBefore\"));",
+                  "pm.test(\"home score +1\", () => pm.expect(pm.response.json().score.home).to.eql(before + 1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Void the goal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/events/{{goalId}}/void/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"voided\", () => pm.expect(pm.response.json().is_voided).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Score is back to before",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/{{matchId}}/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const before = Number(pm.collectionVariables.get(\"homeScoreBefore\"));",
+                  "pm.test(\"home score restored\", () => pm.expect(pm.response.json().score.home).to.eql(before));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Timeline including voided events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/{{matchId}}/events/?include_voided=true",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"voided goal still listed\", () => pm.expect(pm.response.json().some(e => e.is_voided)).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reporter can't schedule matches",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sport\": 1,\n  \"home_team\": 1,\n  \"away_team\": 2,\n  \"venue\": 1,\n  \"scheduled_at\": \"2026-12-20T15:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Full time",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/status/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"FINISHED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"finished\", () => pm.expect(pm.response.json().status).to.eql(\"FINISHED\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "After full time the reporter is locked out",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{reporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{matchId}}/clock/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"start\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Admin",
+      "description": "",
+      "item": [
+        {
+          "name": "Log in as football admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/auth/login/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"football.admin@demo.ashesiscore\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"adminToken\", pm.response.json().access);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Dashboard (my sport)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{base_url}}/dashboard/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has counts\", () => pm.expect(pm.response.json().counts).to.have.property(\"live_now\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Football cups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/competitions/?sport=football&competition_type=CUP",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"cupId\", pm.response.json().results[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cup bracket",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/competitions/{{cupId}}/bracket/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"semis and final\", () => pm.expect(pm.response.json().stages.length).to.eql(2));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Super Admin",
+      "description": "",
+      "item": [
+        {
+          "name": "Log in as super admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/auth/login/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"super@demo.ashesiscore\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"superToken\", pm.response.json().access);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit log of match events",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{superToken}}"
+              }
+            ],
+            "url": "{{base_url}}/audit-logs/?entity_type=MatchEvent",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"the void is recorded\", () => pm.expect(pm.response.json().results.some(l => l.action === \"VOID\")).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "All users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{superToken}}"
+              }
+            ],
+            "url": "{{base_url}}/users/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin can't read the audit log",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{base_url}}/audit-logs/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
