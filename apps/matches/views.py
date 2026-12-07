@@ -21,6 +21,7 @@ from .serializers import (
     LineupWriteSerializer,
     MatchDetailSerializer,
     MatchEventSerializer,
+    MatchFormatSerializer,
     MatchListSerializer,
     MatchWriteSerializer,
     ReporterAssignSerializer,
@@ -151,6 +152,15 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
         s = ScoreSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         match = services.set_score(request.user, self.get_object().pk, s.validated_data)
+        return self._respond(match)
+
+    @extend_schema(request=MatchFormatSerializer, responses=MatchDetailSerializer)
+    @action(detail=True, methods=["patch"], url_path="format")
+    def match_format(self, request, pk=None):
+        """Admin or assigned Reporter: change sets to play / set targets before kick-off."""
+        s = MatchFormatSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        match = services.change_format(request.user, self.get_object().pk, s.validated_data)
         return self._respond(match)
 
     @extend_schema(request=ClockActionSerializer, responses=OpenApiTypes.OBJECT)

@@ -317,6 +317,22 @@ class ScoreSerializer(serializers.Serializer):
     finish = serializers.BooleanField(default=False)
 
 
+class MatchFormatSerializer(serializers.Serializer):
+    """Sets to play / set targets (set-based sports) or periods and their length."""
+
+    period_count = serializers.IntegerField(min_value=1, max_value=9, required=False)
+    period_length_seconds = serializers.IntegerField(min_value=1, required=False)
+    set_points_target = serializers.IntegerField(min_value=1, max_value=99, required=False)
+    deciding_set_points_target = serializers.IntegerField(min_value=1, max_value=99, required=False,
+                                                          allow_null=True)
+    set_win_margin = serializers.IntegerField(min_value=1, max_value=10, required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Give at least one field to change.")
+        return attrs
+
+
 class ClockActionSerializer(serializers.Serializer):
     action = serializers.ChoiceField(choices=["start", "pause", "set", "added_time", "next_period"])
     seconds = serializers.IntegerField(min_value=0, required=False)

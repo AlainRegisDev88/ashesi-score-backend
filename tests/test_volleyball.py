@@ -324,3 +324,70 @@ def test_player_stats_count_sets_not_minutes(api, live_match, vb_reporter, volle
     data = api().get(f"/api/v1/players/{home.roster[0].slug}/stats/").data
     assert data["appearances"] == 1 and data["sets_played"] == 3 and data["minutes_played"] == 0
     assert data["points"] == 1 and data["by_event_type"] == {"ACE": 1}
+
+
+# ------------------------------------------------------------------ match format and leaders
+
+def test_reporter_sets_best_of_3_before_the_start(api, vb_teams, venue, vb_admin, vb_reporter,
+                                                  vb_league, volleyball):
+    m = make_match(vb_teams[0], vb_teams[1], venue, vb_admin, vb_league)
+    url = f"/api/v1/matches/{m.id}/format/"
+    other = make_user("other.rep@ashesi.test", "REPORTER", volleyball)
+    assert api(other).patch(url, {"period_count": 3}).status_code == 403
+    MatchReporter.objects.create(match=m, user=vb_reporter, assigned_by=vb_admin)
+    r = api(vb_reporter).patch(url, {"period_count": 4})
+    assert r.status_code == 400 and "period_count" in r.data
+    r = api(vb_reporter).patch(url, {"period_count": 3, "set_points_target": 21})
+    assert r.status_code == 200, r.data
+    assert (r.data["rules"]["period_count"], r.data["rules"]["sets_to_win"],
+            r.data["rules"]["set_points_target"]) == (3, 2, 21)
+    assert vb_league.period_count == 5  # the competition keeps its own default
+    api(vb_reporter).post(f"/api/v1/matches/{m.id}/status/", {"status": "LIVE"})
+    play_set(api, vb_reporter, m, 21, 15)
+    play_set(api, vb_reporter, m, 21, 19)
+    m.refresh_from_db()
+    assert (m.home_score, m.away_score) == (2, 0)
+    assert api(vb_reporter).post(f"/api/v1/matches/{m.id}/status/",
+                                 {"status": "FINISHED"}).status_code == 200
+    r = api(vb_admin).patch(url, {"period_count": 5})
+    assert r.status_code == 400 and "before the match starts" in str(r.data)
+
+
+def test_volleyball_leaders(api, live_match, vb_reporter, vb_league):
+    m = live_match
+    home = m.home_team
+    setter, hitter, blocker, libero = home.roster[0], home.roster[1], home.roster[2], home.roster[5]
+    for body in ({"code": "ATTACK_KILL", "player": hitter, "related_player": setter},
+                 {"code": "ATTACK_KILL", "player": hitter, "related_player": setter},
+                 {"code": "ATTACK_ERROR", "player": hitter},  # point to away
+                 {"code": "BLOCK", "player": blocker},
+                 {"code": "ACE", "player": blocker},
+                 {"code": "DIG", "player": libero},
+                 {"code": "RECEPTION", "player": libero}):
+        code = body.pop("code")
+        extra = {k: v.id for k, v in body.items() if k != "player"}
+        r = point(api, vb_reporter, m, home, code, player=body["player"], **extra)
+        assert r.status_code == 201, r.data
+    play_set(api, vb_reporter, m, 21, 0)  # set 1: 4 + 21 = 25 vs 1
+    play_set(api, vb_reporter, m, 25, 10)
+    play_set(api, vb_reporter, m, 25, 10)
+    api(vb_reporter).post(f"/api/v1/matches/{m.id}/status/", {"status": "FINISHED"})
+
+    data = api().get("/api/v1/leaders/", {"sport": "volleyball"}).data
+    cats = {c["key"]: c for c in data["categories"]}
+    assert list(cats) == ["scorers", "attackers", "blockers", "servers", "setters", "diggers",
+                          "receivers"]
+    top = cats["scorers"]["rows"][0]
+    assert top["player"]["id"] == blocker.id or top["player"]["id"] == hitter.id
+    attackers = {r["player"]["id"]: r for r in cats["attackers"]["rows"]}
+    assert (attackers[hitter.id]["total"], attackers[hitter.id]["errors"],
+            attackers[hitter.id]["success_pct"]) == (2, 1, 66.7)
+    assert cats["setters"]["rows"][0]["player"]["id"] == setter.id
+    assert cats["setters"]["rows"][0]["value"] == round(2 / 3, 2)  # 2 assists in a 3-set match
+    assert cats["blockers"]["rows"][0]["sets_played"] == 3
+    assert cats["diggers"]["rows"][0]["player"]["id"] == libero.id
+    assert cats["receivers"]["unit"] == "excellent receptions per set"
+    # the same through the competition, and one category at a time
+    r = api().get(f"/api/v1/competitions/{vb_league.id}/leaders/", {"category": "servers"})
+    assert [c["key"] for c in r.data["categories"]] == ["servers"]
+    assert api().get("/api/v1/leaders/").status_code == 400

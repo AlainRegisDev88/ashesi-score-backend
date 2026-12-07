@@ -389,6 +389,37 @@ def update_knockout_tie(match):
         nxt.save()
 
 
+# ---------------------------------------------------------------- match format
+
+FORMAT_FIELDS = ("period_count", "period_length_seconds", "set_points_target",
+                 "deciding_set_points_target", "set_win_margin")
+
+
+def change_format(user, match_id, data):
+    """Change how long the match is (sets to play, set targets, period length) before it starts.
+
+    The competition decides the default; the Admin or an assigned Reporter can adjust it
+    for one match until it goes live (e.g. a best of 3 instead of 5 because of time).
+    """
+    from sports.rules import effective, set_rule_errors
+
+    with transaction.atomic():
+        match = lock_match(match_id)
+        if not (is_admin_of(user, match.sport_id) or can_report_match(user, match)):
+            raise PermissionDenied("Only the sport's Admin or an assigned Reporter can do that.")
+        if match.status not in (Status.SCHEDULED, Status.POSTPONED):
+            raise ValidationError("The format can only be changed before the match starts.")
+        errors = set_rule_errors(match.sport.uses_sets, effective(data, match), match.sport.name)
+        if errors:
+            raise ValidationError(errors)
+        before = snapshot(match)
+        for field, value in data.items():
+            setattr(match, field, value)
+        match.save()
+        log_action(user, AuditLog.Action.UPDATE, match, before, snapshot(match))
+    return match
+
+
 # ---------------------------------------------------------------- clock
 
 def _lock_clock(user, match_id):
