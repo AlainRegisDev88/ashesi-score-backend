@@ -10,6 +10,7 @@ from core.audit import AuditedViewSetMixin, log_action
 from core.filters import SportParamMixin
 from core.models import AuditLog
 from core.permissions import ReadOnlyOrSportStaff, SportScopedWriteMixin, is_super_admin
+from teams.leaders import leaders
 from teams.stats import top_scorers
 
 from .models import (
@@ -69,6 +70,14 @@ class CompetitionViewSet(SportParamMixin, ScopedViewSet):
         comp = self.get_object()
         limit = min(int(request.query_params.get("limit", 20)), 100)
         return Response(top_scorers(competition_id=comp.id, limit=limit))
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["get"])
+    def leaders(self, request, pk=None):
+        comp = self.get_object()
+        p = request.query_params
+        return Response(leaders(comp.sport, competition_id=comp.id, category=p.get("category"),
+                                limit=min(int(p.get("limit", 10)), 100)))
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get"])
