@@ -130,6 +130,9 @@ class Match(MatchRulesMixin, TimeStampedModel):
 class MatchClock(models.Model):
     """Live clock for FULL_LIVE matches. Elapsed time is per period.
 
+    Sports with no clock (volleyball) still get a row: it only tracks the
+    current period (set), which moves on by itself when a set is won.
+
     elapsed = accumulated_seconds + (now - last_started_at while running).
     The sport's clock_direction only changes how it's displayed.
     """
@@ -165,6 +168,40 @@ class MatchClock(models.Model):
 
     def __str__(self):
         return f"Clock for match #{self.match_id}"
+
+
+class PeriodScore(models.Model):
+    """Points scored in one period: a set in volleyball, a quarter in basketball.
+
+    FULL_LIVE matches rebuild these from events; SCORE_ONLY / RESULTS_ONLY matches
+    get them from the score form. For set-based sports the match score is the
+    number of sets won, and these rows hold each set's points.
+    """
+
+    match = models.ForeignKey(Match, on_delete=models.CASCADE, related_name="period_scores")
+    period = models.SmallIntegerField()
+    home_points = models.SmallIntegerField(default=0)
+    away_points = models.SmallIntegerField(default=0)
+    is_complete = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["match", "period"]
+        constraints = [
+            models.UniqueConstraint(fields=["match", "period"], name="periodscore_unique_period"),
+            models.CheckConstraint(condition=Q(period__gte=1), name="periodscore_period_gte_1"),
+            models.CheckConstraint(
+                condition=Q(home_points__gte=0, away_points__gte=0), name="periodscore_points_gte_0"
+            ),
+        ]
+
+    @property
+    def winner_side(self):
+        if not self.is_complete or self.home_points == self.away_points:
+            return None
+        return "home" if self.home_points > self.away_points else "away"
+
+    def __str__(self):
+        return f"Match #{self.match_id} period {self.period}: {self.home_points}-{self.away_points}"
 
 
 class MatchReporter(models.Model):
@@ -216,7 +253,8 @@ class MatchEvent(models.Model):
         "teams.Player", on_delete=models.PROTECT, null=True, blank=True, related_name="related_events"
     )  # assist provider, or the player coming on
     period = models.SmallIntegerField(null=True, blank=True)  # NULL only for shootout kicks
-    clock_seconds = models.IntegerField(null=True, blank=True)  # elapsed within the period
+    # Elapsed within the period. NULL for shootout kicks and for sports with no clock.
+    clock_seconds = models.IntegerField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     is_voided = models.BooleanField(default=False)
@@ -237,6 +275,7 @@ class MatchEvent(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=Q(period__isnull=True, clock_seconds__isnull=True)
+                | Q(period__gte=1, clock_seconds__isnull=True)
                 | Q(period__gte=1, clock_seconds__gte=0),
                 name="event_period_clock_pair",
             ),

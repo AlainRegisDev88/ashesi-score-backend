@@ -26,6 +26,8 @@ class Competition(MatchRulesMixin, TimeStampedModel):
     status = models.CharField(max_length=9, choices=Status.choices, default=Status.UPCOMING)
     points_for_win = models.SmallIntegerField()
     points_for_draw = models.SmallIntegerField(null=True, blank=True)
+    points_for_narrow_win = models.SmallIntegerField(null=True, blank=True)
+    points_for_narrow_loss = models.SmallIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-start_date", "name"]
