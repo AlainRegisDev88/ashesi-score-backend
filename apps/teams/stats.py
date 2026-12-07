@@ -43,10 +43,11 @@ def player_stats(player, competition_id=None, team_id=None, include_friendlies=T
     elif not include_friendlies:
         match_q &= Q(match__competition__isnull=False)
 
-    events = MatchEvent.objects.filter(match_q, is_voided=False).select_related("event_type", "match")
+    events = MatchEvent.objects.filter(match_q, is_voided=False).select_related(
+        "event_type", "match__sport")
     own = events.filter(player=player)
     related = events.filter(related_player=player)
-    lineups = LineupEntry.objects.filter(match_q, player=player).select_related("match")
+    lineups = LineupEntry.objects.filter(match_q, player=player).select_related("match__sport")
     if team_id:
         own = own.filter(team_id=team_id)
         related = related.filter(team_id=team_id)
@@ -77,8 +78,17 @@ def player_stats(player, competition_id=None, team_id=None, include_friendlies=T
     last_periods = defaultdict(int)
     for e in MatchEvent.objects.filter(match_id__in=appeared.keys(), period__isnull=False):
         last_periods[e.match_id] = max(last_periods[e.match_id], e.period)
-    seconds = 0
+    seconds = sets_played = 0
     for match_id, match in appeared.items():
+        if not match.sport.has_clock:
+            # No clock (volleyball): count the sets the player was on court for, by set number.
+            first = 1 if match_id in starts else (subs_on[match_id].period or 1)
+            last = (match.home_score + match.away_score if match.sport.uses_sets
+                    else max(last_periods[match_id], 1))
+            if match_id in subs_off and subs_off[match_id].period:
+                last = subs_off[match_id].period
+            sets_played += max(0, last - first + 1)
+            continue
         start = 0 if match_id in starts else _absolute_seconds(
             match, subs_on[match_id].period, subs_on[match_id].clock_seconds)
         end = _match_length_seconds(match, last_periods[match_id])
@@ -93,6 +103,7 @@ def player_stats(player, competition_id=None, team_id=None, include_friendlies=T
         "appearances": len(appeared),
         "starts": len(starts),
         "minutes_played": seconds // 60,
+        "sets_played": sets_played,
         "goals": goals,
         "points": points,
         "assists": assists,
