@@ -225,7 +225,9 @@ def test_shootout_in_cup_match(api, superadmin, teams, venue, football):
         assert r.status_code == 201, r.data
         assert r.data["period"] is None and r.data["time_label"] == "Shootout"
     r = api(superadmin).post(f"/api/v1/matches/{m.id}/status/", {"status": "FINISHED"})
-    assert r.data["score"] == {"home": 0, "away": 0, "home_shootout": 2, "away_shootout": 0}
+    score = r.data["score"]
+    assert (score["home"], score["away"], score["home_shootout"], score["away_shootout"]) == (0, 0, 2, 0)
+    assert score["unit"] == "points"
     assert r.data["winner_team_id"] == teams[0].id
 
 

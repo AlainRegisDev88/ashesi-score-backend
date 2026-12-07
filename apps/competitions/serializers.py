@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from sports.models import RULE_FIELDS
+from sports.rules import effective, set_rule_errors
 from teams.serializers import TeamChipSerializer
 
 from .models import (
@@ -129,7 +130,7 @@ class CompetitionSerializer(serializers.ModelSerializer):
         model = Competition
         fields = ["id", "sport", "sport_slug", "name", "competition_type", "description",
                   "start_date", "end_date", "status", "points_for_win", "points_for_draw",
-                  *RULE_FIELDS]
+                  "points_for_narrow_win", "points_for_narrow_loss", *RULE_FIELDS]
         extra_kwargs = {f: {"required": False} for f in [*RULE_FIELDS, "points_for_win"]}
 
     def validate(self, attrs):
@@ -139,6 +140,18 @@ class CompetitionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"end_date": "Must not be before start_date."})
         if self.instance and "sport" in attrs and attrs["sport"] != self.instance.sport:
             raise serializers.ValidationError({"sport": "A competition's sport can't be changed."})
+        sport = attrs.get("sport") or getattr(self.instance, "sport", None)
+        if sport is not None:
+            get = effective(attrs, self.instance, sport)
+            errors = set_rule_errors(sport.uses_sets, get, sport.name)
+            if sport.uses_sets and attrs.get("points_for_draw") is not None:
+                errors["points_for_draw"] = "Set-based sports have no draws; leave this empty."
+            if not sport.uses_sets:
+                for f in ("points_for_narrow_win", "points_for_narrow_loss"):
+                    if attrs.get(f) is not None:
+                        errors[f] = "Only set-based sports use narrow win/loss points."
+            if errors:
+                raise serializers.ValidationError(errors)
         return attrs
 
     def create(self, validated_data):
@@ -147,8 +160,9 @@ class CompetitionSerializer(serializers.ModelSerializer):
         for field in RULE_FIELDS:
             validated_data.setdefault(field, getattr(sport, field))
         validated_data.setdefault("points_for_win", sport.points_for_win)
-        if "points_for_draw" not in self.initial_data:
-            validated_data["points_for_draw"] = sport.points_for_draw
+        for field in ("points_for_draw", "points_for_narrow_win", "points_for_narrow_loss"):
+            if field not in self.initial_data:
+                validated_data[field] = getattr(sport, field)
         competition = super().create(validated_data)
         RankingRule.objects.bulk_create([
             RankingRule(competition=competition, priority=r.priority, criterion=r.criterion)

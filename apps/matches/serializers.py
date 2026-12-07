@@ -5,6 +5,7 @@ from accounts.models import User
 from competitions.models import CompetitionTeam, StageGroupTeam
 from core.permissions import is_staff_of, is_super_admin
 from sports.models import RULE_FIELDS, CoverageTier, EventType, Position
+from sports.rules import effective, set_rule_errors
 from teams.models import Player, Team
 from teams.serializers import PlayerChipSerializer, TeamChipSerializer
 
@@ -94,7 +95,8 @@ class MatchListSerializer(serializers.ModelSerializer):
 
     def get_sport(self, obj) -> dict:
         s = obj.sport
-        return {"id": s.id, "name": s.name, "slug": s.slug, "clock_direction": s.clock_direction,
+        return {"id": s.id, "name": s.name, "slug": s.slug, "scoring_mode": s.scoring_mode,
+                "has_clock": s.has_clock, "clock_direction": s.clock_direction,
                 "period_label": s.period_label}
 
     def get_competition(self, obj) -> dict | None:
@@ -108,7 +110,12 @@ class MatchListSerializer(serializers.ModelSerializer):
         if obj.status in (Match.Status.SCHEDULED, Match.Status.POSTPONED, Match.Status.CANCELLED):
             return None
         return {"home": obj.home_score, "away": obj.away_score,
-                "home_shootout": obj.home_shootout_score, "away_shootout": obj.away_shootout_score}
+                "home_shootout": obj.home_shootout_score, "away_shootout": obj.away_shootout_score,
+                "unit": "sets" if obj.sport.uses_sets else "points",
+                "periods": [{"period": p.period, "label": services.period_label(obj, p.period),
+                             "home": p.home_points, "away": p.away_points,
+                             "is_complete": p.is_complete, "winner": p.winner_side}
+                            for p in obj.period_scores.all()]}
 
     def get_clock(self, obj) -> dict | None:
         if obj.coverage_tier != CoverageTier.FULL_LIVE or obj.status != Match.Status.LIVE:
@@ -132,7 +139,10 @@ class MatchDetailSerializer(MatchListSerializer):
             "rules", "stage_detail", "aggregate", "events", "lineups", "reporters"]
 
     def get_rules(self, obj) -> dict:
-        return obj.rules_dict()
+        rules = obj.rules_dict()
+        if obj.sport.uses_sets:
+            rules["sets_to_win"] = obj.sets_to_win
+        return rules
 
     def get_stage_detail(self, obj) -> dict | None:
         if not obj.stage_id:
@@ -249,6 +259,9 @@ class MatchWriteSerializer(serializers.ModelSerializer):
         for reporter in attrs.get("reporters", []):
             if reporter.sport_id != sport.id:
                 errors["reporters"] = f"{reporter.email} reports on another sport."
+        if sport is not None:
+            errors.update(set_rule_errors(sport.uses_sets, effective(attrs, inst, comp or sport),
+                                          sport.name))
         extra = attrs.get("extra_time_enabled", getattr(inst, "extra_time_enabled", None))
         if extra and attrs.get("extra_time_period_length_seconds",
                                getattr(inst, "extra_time_period_length_seconds", None)) is None:
@@ -287,9 +300,18 @@ class StatusSerializer(serializers.Serializer):
     scheduled_at = serializers.DateTimeField(required=False)
 
 
+class PeriodScoreWriteSerializer(serializers.Serializer):
+    home = serializers.IntegerField(min_value=0)
+    away = serializers.IntegerField(min_value=0)
+
+
 class ScoreSerializer(serializers.Serializer):
-    home_score = serializers.IntegerField(min_value=0)
-    away_score = serializers.IntegerField(min_value=0)
+    """Typed-in score. Set-based sports send the sets won, or each set's points in
+    period_scores (in order) and the sets won are worked out from them."""
+
+    home_score = serializers.IntegerField(min_value=0, required=False)
+    away_score = serializers.IntegerField(min_value=0, required=False)
+    period_scores = PeriodScoreWriteSerializer(many=True, required=False)
     home_shootout_score = serializers.IntegerField(min_value=0, required=False, allow_null=True)
     away_shootout_score = serializers.IntegerField(min_value=0, required=False, allow_null=True)
     finish = serializers.BooleanField(default=False)

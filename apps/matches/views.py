@@ -53,7 +53,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         qs = Match.objects.select_related(
             "sport", "competition", "home_team", "away_team", "venue", "clock",
-            "stage", "group", "knockout_tie")
+            "stage", "group", "knockout_tie").prefetch_related("period_scores")
         if self.action == "retrieve":
             qs = qs.prefetch_related(
                 "events__event_type", "events__player", "events__related_player",
