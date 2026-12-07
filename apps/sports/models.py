@@ -58,7 +58,7 @@ class MatchRulesMixin(models.Model):
         abstract = True
 
     @property
-    def sets_to_win(self):
+    def sets_to_win(self) -> int:
         return self.period_count // 2 + 1
 
     def set_target(self, period):
