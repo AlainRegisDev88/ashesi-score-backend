@@ -21,6 +21,7 @@ from competitions.views import (
     StageGroupViewSet,
 )
 from content.views import AwardViewSet, NewsArticleViewSet
+from core.images import serve_image, upload_image
 from core.views import AuditLogViewSet
 from matches.dashboard import dashboard
 from matches.views import MatchViewSet, VenueViewSet
@@ -98,6 +99,8 @@ api = [
     path("top-scorers/", top_scorers_view, name="top-scorers"),
     path("leaders/", leaders_view, name="leaders"),
     path("health/", health, name="health"),
+    path("images/", upload_image, name="image-upload"),
+    path("images/<uuid:image_id>/", serve_image, name="image"),
     path("dashboard/", dashboard, name="dashboard"),
     path("schema/", SpectacularAPIView.as_view(), name="schema"),
     path("docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),

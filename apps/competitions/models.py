@@ -21,6 +21,7 @@ class Competition(MatchRulesMixin, TimeStampedModel):
     name = models.CharField(max_length=100)
     competition_type = models.CharField(max_length=6, choices=CompetitionType.choices)
     description = models.TextField(blank=True, default="")
+    logo = models.CharField(max_length=255, null=True, blank=True)
     start_date = models.DateField()
     end_date = models.DateField()
     status = models.CharField(max_length=9, choices=Status.choices, default=Status.UPCOMING)

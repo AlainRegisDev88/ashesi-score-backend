@@ -128,7 +128,7 @@ class CompetitionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Competition
-        fields = ["id", "sport", "sport_slug", "name", "competition_type", "description",
+        fields = ["id", "sport", "sport_slug", "name", "competition_type", "description", "logo",
                   "start_date", "end_date", "status", "points_for_win", "points_for_draw",
                   "points_for_narrow_win", "points_for_narrow_loss", *RULE_FIELDS]
         extra_kwargs = {f: {"required": False} for f in [*RULE_FIELDS, "points_for_win"]}
