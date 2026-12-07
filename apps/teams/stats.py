@@ -4,36 +4,14 @@ Nothing here is stored: it's all calculated from FINISHED matches and
 non-voided events, so it can never go stale.
 """
 
-from collections import Counter, defaultdict
+from collections import Counter
 
 from django.db.models import Q
 
+from matches import participation
 from matches.models import LineupEntry, Match, MatchEvent
 
 FINISHED = Match.Status.FINISHED
-
-
-def _period_offset(match, period):
-    regulation = match.period_count
-    if period <= regulation:
-        return (period - 1) * match.period_length_seconds
-    et = match.extra_time_period_length_seconds or 0
-    return regulation * match.period_length_seconds + (period - regulation - 1) * et
-
-
-def _period_length(match, period):
-    if period <= match.period_count:
-        return match.period_length_seconds
-    return match.extra_time_period_length_seconds or 0
-
-
-def _absolute_seconds(match, period, clock_seconds):
-    return _period_offset(match, period) + min(clock_seconds, _period_length(match, period))
-
-
-def _match_length_seconds(match, last_period):
-    periods = max(match.period_count, last_period or 0)
-    return _period_offset(match, periods) + _period_length(match, periods)
 
 
 def player_stats(player, competition_id=None, team_id=None, include_friendlies=True):
@@ -47,14 +25,15 @@ def player_stats(player, competition_id=None, team_id=None, include_friendlies=T
         "event_type", "match__sport")
     own = events.filter(player=player)
     related = events.filter(related_player=player)
-    lineups = LineupEntry.objects.filter(match_q, player=player).select_related("match__sport")
+    lineups = LineupEntry.objects.filter(match_q, player=player).select_related(
+        "match__sport", "position")
     if team_id:
         own = own.filter(team_id=team_id)
         related = related.filter(team_id=team_id)
         lineups = lineups.filter(team_id=team_id)
 
     goals = points = own_goals = 0
-    by_type = Counter()
+    by_type, assists_by_type = Counter(), Counter()
     for e in own:
         et = e.event_type
         if et.credits_opponent:
@@ -64,51 +43,54 @@ def player_stats(player, competition_id=None, team_id=None, include_friendlies=T
             points += et.points
         if et.related_player_role != "PLAYER_IN" and not et.is_shootout:
             by_type[et.code] += 1
+    for e in related:
+        if e.event_type.related_player_role == "ASSIST":
+            assists_by_type[e.event_type.code] += 1
 
-    assists = sum(1 for e in related if e.event_type.related_player_role == "ASSIST")
-    subs_on = {e.match_id: e for e in related if e.event_type.related_player_role == "PLAYER_IN"}
-    subs_off = {e.match_id: e for e in own if e.event_type.related_player_role == "PLAYER_IN"}
-    starts = {le.match_id: le.match for le in lineups if le.is_starter}
+    # Every finished match the player took part in: in the lineup, or named in an event.
+    matches = {le.match_id: le.match for le in lineups}
+    for e in list(own) + list(related):
+        matches.setdefault(e.match_id, e.match)
+    keepers = {le.match_id for le in lineups if le.is_starter and le.position
+               and le.position.code == "GK"}
 
-    appeared = dict(starts)
-    for match_id, e in subs_on.items():
-        appeared.setdefault(match_id, e.match)
-
-    # Minutes played: from kick-off (starter) or coming on, until going off or full time.
-    last_periods = defaultdict(int)
-    for e in MatchEvent.objects.filter(match_id__in=appeared.keys(), period__isnull=False):
-        last_periods[e.match_id] = max(last_periods[e.match_id], e.period)
-    seconds = sets_played = 0
-    for match_id, match in appeared.items():
-        if not match.sport.has_clock:
-            # No clock (volleyball): count the sets the player was on court for, by set number.
-            first = 1 if match_id in starts else (subs_on[match_id].period or 1)
-            last = (match.home_score + match.away_score if match.sport.uses_sets
-                    else max(last_periods[match_id], 1))
-            if match_id in subs_off and subs_off[match_id].period:
-                last = subs_off[match_id].period
-            sets_played += max(0, last - first + 1)
+    seconds = sets_played = starts = sub_apps = clean_sheets = pm = 0
+    has_pm = False
+    for match_id, match in matches.items():
+        match_events = list(match.events.filter(is_voided=False).select_related("event_type"))
+        played = participation.minutes(match, match_events).get(player.id)
+        if played is None:  # named in an event but no lineup: counts as an appearance only
             continue
-        start = 0 if match_id in starts else _absolute_seconds(
-            match, subs_on[match_id].period, subs_on[match_id].clock_seconds)
-        end = _match_length_seconds(match, last_periods[match_id])
-        if match_id in subs_off and subs_off[match_id].period:
-            end = _absolute_seconds(match, subs_off[match_id].period, subs_off[match_id].clock_seconds)
-        seconds += max(0, end - start)
+        if played["started"]:
+            starts += 1
+        else:
+            sub_apps += 1
+        seconds += played["seconds"] or 0
+        sets_played += played["sets"] or 0
+        if match.sport.slug == "basketball":
+            has_pm = True
+            pm += participation.plus_minus(match, match_events).get(player.id, 0)
+        if match_id in keepers and played["subbed_off"] is None and not played["sent_off"] \
+                and participation.conceded_while_on(match, match_events).get(player.id) == 0:
+            clean_sheets += 1
 
     return {
         "player": player.slug,
         "filters": {"competition": competition_id, "team": team_id,
                     "include_friendlies": include_friendlies},
-        "appearances": len(appeared),
-        "starts": len(starts),
+        "appearances": len(matches),
+        "starts": starts,
+        "sub_appearances": sub_apps,
         "minutes_played": seconds // 60,
         "sets_played": sets_played,
         "goals": goals,
         "points": points,
-        "assists": assists,
+        "assists": sum(assists_by_type.values()),
         "own_goals": own_goals,
+        "clean_sheets": clean_sheets,
+        "plus_minus": pm if has_pm else None,
         "by_event_type": dict(by_type),
+        "assists_by_type": dict(assists_by_type),
     }
 
 
@@ -132,6 +114,9 @@ def team_stats(team, competition_id=None):
     events = MatchEvent.objects.filter(team=team, is_voided=False, match__in=matches,
                                        event_type__is_shootout=False)
     by_type = Counter(events.values_list("event_type__code", flat=True))
+    against = MatchEvent.objects.filter(match__in=matches, is_voided=False,
+                                        event_type__is_shootout=False).exclude(team=team)
+    by_type_against = Counter(against.values_list("event_type__code", flat=True))
     return {
         "team": team.slug,
         "filters": {"competition": competition_id},
@@ -139,6 +124,7 @@ def team_stats(team, competition_id=None):
         "score_for": score_for, "score_against": score_against,
         "score_difference": score_for - score_against,
         "by_event_type": dict(by_type),
+        "by_event_type_against": dict(by_type_against),
     }
 
 
