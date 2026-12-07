@@ -323,3 +323,39 @@ def test_sent_off_player_takes_no_further_part(api, match, fb_reporter, football
     # Voiding the mistaken red card brings the player back.
     assert rep.post(f"{url}{red.data['id']}/void/").status_code == 200
     assert card("YELLOW_CARD", red_player).status_code == 201
+
+
+def test_basketball_player_fouls_out_after_five(api, basketball, bb_admin, superadmin, venue):
+    home = make_team(basketball, "Hoopers", superadmin, players=8)
+    away = make_team(basketball, "Dunkers", superadmin, players=8)
+    match = make_match(home, away, venue, bb_admin)
+    rep = api(superadmin)
+    for t in (home, away):
+        r = rep.put(f"/api/v1/matches/{match.id}/lineups/", lineup_payload(t, starters=5, bench=3))
+        assert r.status_code == 200, r.data
+    go_live(api, superadmin, match)
+    url = f"/api/v1/matches/{match.id}/events/"
+    fouler, sub_in = home.roster[0], home.roster[5]
+
+    def post(code, player, related=None):
+        data = {"event_type": et(basketball, code).id, "team": home.id, "player": player.id,
+                "period": 1, "clock_seconds": 100}
+        if related is not None:
+            data["related_player"] = related.id
+        return rep.post(url, data)
+
+    for _ in range(5):
+        assert post("FOUL", fouler).status_code == 201
+    sixth = post("FOUL", fouler)
+    assert sixth.status_code == 400 and "fouled out" in str(sixth.data["player"])
+    assert post("POINTS_2", fouler).status_code == 400
+
+    panel = rep.get(f"/api/v1/matches/{match.id}/control-panel/").data["teams"]["home"]
+    assert panel["sent_off"] == [fouler.id]
+    assert fouler.id in {p["id"] for p in panel["on_court"]}   # on court until replaced
+
+    # The fouled-out player can still be substituted off, but can't come back on.
+    assert post("SUBSTITUTION", fouler, sub_in).status_code == 201
+    panel = rep.get(f"/api/v1/matches/{match.id}/control-panel/").data["teams"]["home"]
+    assert fouler.id not in {p["id"] for p in panel["on_court"] + panel["bench"]}
+    assert post("SUBSTITUTION", sub_in, fouler).status_code == 400
