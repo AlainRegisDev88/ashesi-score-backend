@@ -14,7 +14,7 @@ class EventTypeSerializer(serializers.ModelSerializer):
     class Meta:
         model = EventType
         fields = ["id", "sport", "code", "name", "points", "credits_opponent", "is_shootout",
-                  "related_player_role", "is_active"]
+                  "player_required", "related_player_role", "is_active"]
 
 
 class SportSerializer(serializers.ModelSerializer):

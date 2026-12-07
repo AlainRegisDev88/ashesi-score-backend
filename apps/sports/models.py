@@ -188,6 +188,8 @@ class EventType(TimeStampedModel):
     points = models.SmallIntegerField(default=0)
     credits_opponent = models.BooleanField(default=False)  # own goal: points go to the other team
     is_shootout = models.BooleanField(default=False)
+    # The reporter must pick who did it (a kill, a card). False: a team-only action (a plain point).
+    player_required = models.BooleanField(default=False)
     related_player_role = models.CharField(
         max_length=10, choices=RelatedPlayerRole.choices, default=RelatedPlayerRole.NONE
     )
