@@ -96,7 +96,7 @@ Wherever `?sport=` is accepted it takes an id or a slug (`football`).
 ### Reference data (public read, Super Admin write)
 | Path | Notes |
 |---|---|
-| `sports/`, `sports/{slug}/` | detail includes positions, event types, ranking templates |
+| `sports/`, `sports/{slug}/` | detail includes positions, event types, ranking templates. `scoring_mode` is `POINTS` or `SETS`; `has_clock`; set rules (below) |
 | `positions/?sport=`, `event-types/?sport=` | |
 | `venues/`, `venues/{slug}/` | |
 | `teams/?sport=`, `teams/{slug}/` | `GET teams/{slug}/squad/`, `GET teams/{slug}/stats/?competition=` |
@@ -117,6 +117,8 @@ Wherever `?sport=` is accepted it takes an id or a slug (`football`).
 | `stages/`, `stage-groups/`, `stage-group-teams/`, `knockout-ties/` | bracket builder |
 | `ranking-rules/` | sport templates (Super Admin) or competition rows |
 | `GET top-scorers/?sport=&competition=` | |
+| `GET leaders/?sport=&competition=&category=&limit=` | ranked player categories per sport (below) |
+| `GET competitions/{id}/leaders/?category=` | the same, for one competition |
 
 ### Matches
 | Method | Path | Who | Notes |
@@ -129,7 +131,9 @@ Wherever `?sport=` is accepted it takes an id or a slug (`football`).
 | GET/PUT | `matches/{id}/lineups/` | public / Reporter | `{team, entries: [{player, is_starter, position?, jersey_number?}]}` replaces that team's lineup |
 | GET/POST | `matches/{id}/events/` | public / Reporter | `{event_type, team, player?, related_player?, period?, clock_seconds?}`: time defaults to the live clock; `?include_voided=true` |
 | POST | `matches/{id}/events/{event_id}/void/` | Reporter | events are never deleted |
-| PUT | `matches/{id}/score/` | Reporter (SCORE_ONLY) / Admin (RESULTS_ONLY) | `{home_score, away_score, home_shootout_score?, away_shootout_score?, finish?}` |
+| PUT | `matches/{id}/score/` | Reporter (SCORE_ONLY) / Admin (RESULTS_ONLY) | `{home_score, away_score, home_shootout_score?, away_shootout_score?, finish?}`, or `period_scores: [{home, away}, ...]` (set or quarter points; sets won are worked out) |
+| PATCH | `matches/{id}/format/` | Admin / assigned Reporter, before kick-off | `{period_count?, set_points_target?, deciding_set_points_target?, set_win_margin?, period_length_seconds?}`, e.g. a best of 3 instead of 5 for one match |
+| GET | `matches/{id}/control-panel/` | Reporter | action buttons (grouped scoring / errors / substitutions / other, with `player_required`) and each team's `on_court` and `bench` player grid |
 | POST / DELETE | `matches/{id}/reporters/`, `matches/{id}/reporters/{user_id}/` | Admin | |
 
 Match detail by coverage tier:
@@ -142,6 +146,29 @@ Match detail by coverage tier:
 `clock` gives `elapsed_seconds` (within the period), `display_seconds` (counts down for basketball),
 `period_label`, `is_running`, `last_started_at` and `server_time`, so the frontend can tick
 locally without polling every second. Events carry a `time_label` such as `23'`, `45+2'` or `Q3 04:10`.
+
+### Set-based sports (volleyball)
+
+A sport with `scoring_mode: SETS` (seeded: Volleyball) plays up to `period_count` sets (best of 5).
+A set is won by reaching `set_points_target` (25) with a lead of `set_win_margin` (2); the last set
+uses `deciding_set_points_target` (15). The competition sets the default and can be changed per
+match before it starts with `PATCH matches/{id}/format/`.
+
+* There is no clock: clock actions are refused, events have a `period` (the set) and no
+  `clock_seconds`, and their `time_label` is `Set 3`. The next set starts by itself once one is won.
+* `score.home/away` are sets won; `score.unit` is `"sets"`; `score.periods` lists every set
+  `{period, label, home, away, is_complete, winner}`, including the set being played.
+  Points sports fill `score.periods` too (quarter or half scores).
+* Rally actions: `POINT` (team only), `ATTACK_KILL` (setter as `related_player`), `ACE`, `BLOCK`,
+  `ATTACK_ERROR` / `SERVICE_ERROR` / `ERROR` / `RED_CARD` (point to the opponent), and `DIG`,
+  `RECEPTION`, `YELLOW_CARD`, `SUBSTITUTION` (no point). Points after the match is decided are refused,
+  and it can only be finished once a team has won `sets_to_win` sets.
+* Tables: 3 points for a 3-0 or 3-1 win, 2 for a 3-2 win, 1 for a 2-3 loss
+  (`points_for_narrow_win/loss`), with `set_points_for/against`, `set_ratio` and
+  `set_points_ratio` columns (`null` = nothing lost) and `SET_RATIO`, `SET_POINTS_RATIO` tie-breaks.
+* Leaders (FIVB style): best scorers (kills + blocks + aces) and attackers (kills, `success_pct`)
+  as totals; blockers, servers, setters, diggers and receivers per set played. Player stats give
+  `sets_played` instead of minutes.
 
 ### Content and admin
 | Path | Notes |

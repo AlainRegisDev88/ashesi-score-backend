@@ -26,7 +26,7 @@ LIST_RELATED = ("sport", "competition", "home_team", "away_team", "venue", "cloc
 def dashboard(request):
     """Admins see their sport; a Super Admin sees everything, or one sport with ?sport=<id|slug>."""
     user = request.user
-    matches = Match.objects.select_related(*LIST_RELATED)
+    matches = Match.objects.select_related(*LIST_RELATED).prefetch_related("period_scores")
     news = NewsArticle.objects.select_related("author", "sport")
     if is_super_admin(user):
         sport = request.query_params.get("sport")

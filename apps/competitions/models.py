@@ -26,6 +26,8 @@ class Competition(MatchRulesMixin, TimeStampedModel):
     status = models.CharField(max_length=9, choices=Status.choices, default=Status.UPCOMING)
     points_for_win = models.SmallIntegerField()
     points_for_draw = models.SmallIntegerField(null=True, blank=True)
+    points_for_narrow_win = models.SmallIntegerField(null=True, blank=True)
+    points_for_narrow_loss = models.SmallIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-start_date", "name"]
@@ -69,6 +71,8 @@ class RankingRule(models.Model):
             "HEAD_TO_HEAD_SCORE_DIFFERENCE", "Head-to-head score difference"
         )
         HEAD_TO_HEAD_SCORE_FOR = "HEAD_TO_HEAD_SCORE_FOR", "Head-to-head score for"
+        SET_RATIO = "SET_RATIO", "Set ratio (sets won / sets lost)"
+        SET_POINTS_RATIO = "SET_POINTS_RATIO", "Point ratio (points won / points lost in sets)"
 
     sport = models.ForeignKey(
         "sports.Sport", on_delete=models.CASCADE, null=True, blank=True,

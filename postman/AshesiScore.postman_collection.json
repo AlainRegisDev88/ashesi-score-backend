@@ -62,11 +62,11 @@
           ]
         },
         {
-          "name": "Live matches",
+          "name": "Live football matches",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{base_url}}/matches/?status=LIVE",
+            "url": "{{base_url}}/matches/?status=LIVE&sport=football",
             "description": ""
           },
           "event": [
@@ -1011,6 +1011,341 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Volleyball",
+      "item": [
+        {
+          "name": "Volleyball rules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/sports/volleyball/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const s = pm.response.json();",
+                  "pm.test(\"set-based, no clock\", () => { pm.expect(s.scoring_mode).to.eql(\"SETS\"); pm.expect(s.has_clock).to.eql(false); });",
+                  "pm.test(\"best of 5 to 25, deciding set to 15\", () => pm.expect([s.period_count, s.set_points_target, s.deciding_set_points_target, s.sets_to_win]).to.eql([5, 25, 15, 3]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Live volleyball match (set by set)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/matches/?status=LIVE&sport=volleyball",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const m = pm.response.json().results[0];",
+                  "pm.test(\"a volleyball match is live (run seed_demo first)\", () => pm.expect(m).to.exist);",
+                  "pm.test(\"score is in sets, with each set listed\", () => { pm.expect(m.score.unit).to.eql(\"sets\"); pm.expect(m.score.periods.length).to.be.above(0); });",
+                  "pm.test(\"no running clock, just the set\", () => pm.expect(m.clock.has_clock).to.eql(false));",
+                  "pm.collectionVariables.set(\"vbMatchId\", m.id);",
+                  "pm.collectionVariables.set(\"vbHomeTeam\", m.home_team.id);",
+                  "pm.collectionVariables.set(\"vbHomeSets\", m.score.home);",
+                  "pm.collectionVariables.set(\"vbSet\", m.clock.current_period);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log in as volleyball reporter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/auth/login/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"volleyball.reporter@demo.ashesiscore\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"vbReporterToken\", r.access);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Control panel: actions and player grid",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{vbReporterToken}}"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{vbMatchId}}/control-panel/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const p = pm.response.json();",
+                  "const kill = p.actions.find(a => a.code === \"ATTACK_KILL\");",
+                  "pm.test(\"kill needs a player and takes the setter as assist\", () => { pm.expect(kill.player_required).to.eql(true); pm.expect(kill.related_player_role).to.eql(\"ASSIST\"); });",
+                  "pm.test(\"six players on court\", () => pm.expect(p.teams.home.on_court.length).to.eql(6));",
+                  "pm.collectionVariables.set(\"vbKillType\", kill.id);",
+                  "pm.collectionVariables.set(\"vbSetter\", p.teams.home.on_court[0].id);",
+                  "pm.collectionVariables.set(\"vbHitter\", p.teams.home.on_court[1].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Clock actions are refused (no clock)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{vbReporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{vbMatchId}}/clock/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"start\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log an attack kill with the setter's assist",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{vbReporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{vbMatchId}}/events/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_type\": {{vbKillType}},\n  \"team\": {{vbHomeTeam}},\n  \"player\": {{vbHitter}},\n  \"related_player\": {{vbSetter}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "const e = pm.response.json();",
+                  "pm.test(\"recorded in the current set, no clock time\", () => { pm.expect(e.period).to.eql(Number(pm.collectionVariables.get(\"vbSet\"))); pm.expect(e.clock_seconds).to.eql(null); pm.expect(e.time_label).to.eql(\"Set \" + e.period); });",
+                  "pm.collectionVariables.set(\"vbKillId\", e.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Void the kill",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{vbReporterToken}}"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{vbMatchId}}/events/{{vbKillId}}/void/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"voided\", () => pm.expect(pm.response.json().is_voided).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Can't finish before a team wins 3 sets",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{vbReporterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/matches/{{vbMatchId}}/status/",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"FINISHED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Volleyball table (3-2-1 points, set ratio)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/competitions/?sport=volleyball",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().results[0];",
+                  "pm.collectionVariables.set(\"vbLeague\", c.id);",
+                  "pm.test(\"narrow win and loss points\", () => pm.expect([c.points_for_win, c.points_for_narrow_win, c.points_for_narrow_loss]).to.eql([3, 2, 1]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "League standings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/competitions/{{vbLeague}}/standings/",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const t = pm.response.json().tables[0];",
+                  "pm.test(\"unit is sets\", () => pm.expect(t.unit).to.eql(\"sets\"));",
+                  "pm.test(\"set ratio column\", () => pm.expect(t.rows[0]).to.have.property(\"set_ratio\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Volleyball leaders (FIVB style)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/leaders/?sport=volleyball&limit=5",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const cats = pm.response.json().categories.map(c => c.key);",
+                  "pm.test(\"seven categories\", () => pm.expect(cats).to.eql([\"scorers\", \"attackers\", \"blockers\", \"servers\", \"setters\", \"diggers\", \"receivers\"]));"
                 ]
               }
             }

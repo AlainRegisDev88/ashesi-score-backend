@@ -21,6 +21,7 @@ from .serializers import (
     LineupWriteSerializer,
     MatchDetailSerializer,
     MatchEventSerializer,
+    MatchFormatSerializer,
     MatchListSerializer,
     MatchWriteSerializer,
     ReporterAssignSerializer,
@@ -53,7 +54,7 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         qs = Match.objects.select_related(
             "sport", "competition", "home_team", "away_team", "venue", "clock",
-            "stage", "group", "knockout_tie")
+            "stage", "group", "knockout_tie").prefetch_related("period_scores")
         if self.action == "retrieve":
             qs = qs.prefetch_related(
                 "events__event_type", "events__player", "events__related_player",
@@ -153,6 +154,15 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
         match = services.set_score(request.user, self.get_object().pk, s.validated_data)
         return self._respond(match)
 
+    @extend_schema(request=MatchFormatSerializer, responses=MatchDetailSerializer)
+    @action(detail=True, methods=["patch"], url_path="format")
+    def match_format(self, request, pk=None):
+        """Admin or assigned Reporter: change sets to play / set targets before kick-off."""
+        s = MatchFormatSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        match = services.change_format(request.user, self.get_object().pk, s.validated_data)
+        return self._respond(match)
+
     @extend_schema(request=ClockActionSerializer, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["get", "post"], url_path="clock")
     def clock(self, request, pk=None):
@@ -180,6 +190,12 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
             match = self.get_queryset().prefetch_related(
                 "lineup_entries__player", "lineup_entries__position").get(pk=match.pk)
         return Response(lineups_payload(match))
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["get"], url_path="control-panel")
+    def control_panel(self, request, pk=None):
+        """Reporter screen: action buttons and each team's on-court / bench player grid."""
+        return Response(services.control_panel(request.user, self.get_object()))
 
     @extend_schema(request=EventWriteSerializer, responses=MatchEventSerializer(many=True))
     @action(detail=True, methods=["get", "post"], url_path="events")
