@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
 
@@ -47,3 +49,24 @@ class AuditLog(models.Model):
 
     def __str__(self):
         return f"{self.action} {self.entity_type}#{self.entity_id} by {self.user_id}"
+
+
+class Image(models.Model):
+    """An uploaded picture (team crest, player photo, competition logo), kept in the database.
+
+    Stored here rather than on disk because free hosting wipes the disk on every
+    deploy. Uploads are resized and re-encoded to WebP, so each is small (tens of KB).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    data = models.BinaryField()
+    content_type = models.CharField(max_length=30, default="image/webp")
+    width = models.PositiveIntegerField()
+    height = models.PositiveIntegerField()
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL,
+                                    related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def url(self):
+        return f"/api/v1/images/{self.id}/"

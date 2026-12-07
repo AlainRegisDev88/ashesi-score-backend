@@ -17,7 +17,11 @@ def test_seed_data_present():
     assert basketball.clock_direction == "DOWN" and basketball.points_for_draw is None
     assert EventType.objects.get(sport=football, code="OWN_GOAL").credits_opponent
     assert set(EventType.objects.filter(sport=basketball).values_list("code", flat=True)) == {
-        "POINTS_1", "POINTS_2", "POINTS_3", "FOUL", "SUBSTITUTION"}
+        "POINTS_1", "POINTS_2", "POINTS_3", "FOUL", "SUBSTITUTION", "FT_MISSED", "MISS_2",
+        "MISS_3", "OFF_REBOUND", "DEF_REBOUND", "STEAL", "BLOCK", "TURNOVER"}
+    assert EventType.objects.get(sport=basketball, code="POINTS_3").related_player_role == "ASSIST"
+    assert EventType.objects.filter(sport=football, code__in=[
+        "SHOT_ON_TARGET", "SHOT_OFF_TARGET", "SAVE", "CORNER", "FOUL", "OFFSIDE"]).count() == 6
 
 
 def test_public_can_read_but_not_write(api):

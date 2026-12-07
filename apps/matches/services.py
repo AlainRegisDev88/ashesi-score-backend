@@ -586,7 +586,16 @@ def _action_group(et):
         return "scoring"
     if et.related_player_role == "PLAYER_IN":
         return "substitutions"
+    if et.code in ATTEMPT_CODES:
+        return "attempts"
+    if et.code in DISCIPLINE_CODES:
+        return "discipline"
     return "other"
+
+
+# Console groups for actions that score nothing.
+ATTEMPT_CODES = {"SHOT_ON_TARGET", "SHOT_OFF_TARGET", "FT_MISSED", "MISS_2", "MISS_3"}
+DISCIPLINE_CODES = {"YELLOW_CARD", "RED_CARD", "FOUL", "OFFSIDE", "TURNOVER"}
 
 
 def control_panel(user, match):

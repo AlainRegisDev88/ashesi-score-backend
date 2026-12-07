@@ -49,13 +49,22 @@ LEADERBOARDS = {
     "football": [
         Board("scorers", "Top scorers", "goals", fs("GOAL")),
         Board("assists", "Most assists", "assists", assist_codes=fs("GOAL")),
+        Board("shots", "Shots on target", "shots on target", fs("GOAL", "SHOT_ON_TARGET")),
+        Board("saves", "Most saves", "saves", fs("SAVE")),
         Board("cards", "Most cards", "cards", fs("YELLOW_CARD", "RED_CARD"),
               breakdown=("YELLOW_CARD", "RED_CARD")),
     ],
     "basketball": [
         Board("scorers", "Points per game", "points per game", fs("POINTS_1", "POINTS_2", "POINTS_3"),
               per="match", points=True, breakdown=("POINTS_1", "POINTS_2", "POINTS_3")),
-        Board("three_pointers", "Most 3-pointers", "3-pointers", fs("POINTS_3")),
+        Board("rebounds", "Rebounds per game", "rebounds per game", fs("OFF_REBOUND", "DEF_REBOUND"),
+              per="match", breakdown=("OFF_REBOUND", "DEF_REBOUND")),
+        Board("assists", "Assists per game", "assists per game",
+              assist_codes=fs("POINTS_2", "POINTS_3"), per="match"),
+        Board("steals", "Steals per game", "steals per game", fs("STEAL"), per="match"),
+        Board("blocks", "Blocks per game", "blocks per game", fs("BLOCK"), per="match"),
+        Board("three_pointers", "Most 3-pointers", "3-pointers", fs("POINTS_3"),
+              error_codes=fs("MISS_3")),
     ],
 }
 

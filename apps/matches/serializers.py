@@ -11,6 +11,7 @@ from teams.serializers import PlayerChipSerializer, TeamChipSerializer
 
 from . import services
 from .models import LineupEntry, Match, MatchEvent, Venue
+from .participation import minutes, plus_minus
 
 
 class VenueSerializer(serializers.ModelSerializer):
@@ -62,14 +63,44 @@ class LineupEntrySerializer(serializers.ModelSerializer):
             if obj.position else None
 
 
+def formation(starters):
+    """Football shape from the starters' positions, e.g. "4-3-3" (None if positions are missing)."""
+    rows = {"DF": 0, "MF": 0, "FW": 0}
+    for e in starters:
+        code = e.position.code if e.position else None
+        if code == "GK":
+            continue
+        if code not in rows:
+            return None
+        rows[code] += 1
+    return "-".join(str(n) for n in rows.values() if n) or None
+
+
 def lineups_payload(match):
     entries = sorted(match.lineup_entries.all(), key=lambda e: (not e.is_starter, e.id))
+    played = minutes(match) if entries else {}
+    pm = plus_minus(match) if entries and match.sport.slug == "basketball" else {}
     out = {}
     for side, team_id in (("home", match.home_team_id), ("away", match.away_team_id)):
         rows = [e for e in entries if e.team_id == team_id]
+        starters = [e for e in rows if e.is_starter]
+
+        def dump(items):
+            data = LineupEntrySerializer(items, many=True).data
+            for row, e in zip(data, items, strict=True):
+                p = played.get(e.player_id)
+                row["minutes"] = None if p is None or p["seconds"] is None else p["seconds"] // 60
+                row["sets_played"] = None if p is None else p["sets"]
+                row["subbed_on"] = None if p is None else p["subbed_on"]
+                row["subbed_off"] = None if p is None else p["subbed_off"]
+                row["sent_off"] = bool(p and p["sent_off"])
+                row["plus_minus"] = pm.get(e.player_id) if pm else None
+            return data
+
         out[side] = {
-            "starters": LineupEntrySerializer([e for e in rows if e.is_starter], many=True).data,
-            "bench": LineupEntrySerializer([e for e in rows if not e.is_starter], many=True).data,
+            "formation": formation(starters) if match.sport.slug == "football" else None,
+            "starters": dump(starters),
+            "bench": dump([e for e in rows if not e.is_starter]),
         }
     return out
 
@@ -101,7 +132,8 @@ class MatchListSerializer(serializers.ModelSerializer):
 
     def get_competition(self, obj) -> dict | None:
         c = obj.competition
-        return {"id": c.id, "name": c.name, "competition_type": c.competition_type} if c else None
+        return ({"id": c.id, "name": c.name, "competition_type": c.competition_type, "logo": c.logo}
+                if c else None)
 
     def get_score(self, obj) -> dict | None:
         # RESULTS_ONLY: nothing is shown until the match is finished.
