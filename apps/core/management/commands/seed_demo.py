@@ -42,7 +42,9 @@ LAST = ["Mensah", "Owusu", "Boateng", "Asante", "Nkrumah", "Addo", "Osei", "Dark
 FOOTBALL_TEAMS = ["Ashesi Lions", "Eagles FC", "Hilltop United", "Berekuso Rangers"]
 BASKETBALL_TEAMS = ["Ashesi Ballers", "Court Kings", "Hoop Dreams", "Slam Squad"]
 VOLLEYBALL_TEAMS = ["Spike Force", "Net Ninjas", "Block Party", "Dig Deep"]
-RALLY_KINDS = ["ATTACK_KILL"] * 4 + ["POINT"] * 2 + ["ACE", "BLOCK", "ERROR", "ERROR"]
+RALLY_KINDS = (["ATTACK_KILL"] * 6 + ["POINT"] + ["ACE", "BLOCK", "BLOCK", "ATTACK_ERROR",
+                                                    "SERVICE_ERROR", "ERROR"])
+LOSER_ERRORS = {"ATTACK_ERROR", "SERVICE_ERROR", "ERROR"}
 
 
 class Command(BaseCommand):
@@ -147,11 +149,23 @@ class Command(BaseCommand):
     def rally(self, user, match, winner):
         """One volleyball rally won by `winner`: a kill, ace, block, plain point or the other side's error."""
         loser = match.away_team if winner.id == match.home_team_id else match.home_team
+        ev = self.events["volleyball"]
+        on_court = {t.id: self.rosters[t.id][:6] for t in (winner, loser)}
+        # Rally actions that score nothing: a good reception and a dig or two.
+        if self.rng.random() < 0.35:
+            receiver = self.rng.choice([winner, loser])
+            services.create_event(user, match.pk, {"event_type": ev["RECEPTION"], "team": receiver,
+                                                   "player": self.rng.choice(on_court[receiver.id][1:])})
+        if self.rng.random() < 0.3:
+            digger = self.rng.choice([winner, loser])
+            services.create_event(user, match.pk, {"event_type": ev["DIG"], "team": digger,
+                                                   "player": self.rng.choice(on_court[digger.id][1:])})
         kind = self.rng.choice(RALLY_KINDS)
-        team = loser if kind == "ERROR" else winner
-        player = None if kind == "POINT" else self.rng.choice(self.rosters[team.id][:6])
-        services.create_event(user, match.pk, {"event_type": self.events["volleyball"][kind],
-                                               "team": team, "player": player})
+        team = loser if kind in LOSER_ERRORS else winner
+        player = None if kind == "POINT" else self.rng.choice(on_court[team.id][1:])
+        setter = on_court[team.id][0] if kind == "ATTACK_KILL" and self.rng.random() < 0.8 else None
+        services.create_event(user, match.pk, {"event_type": ev[kind], "team": team, "player": player,
+                                               "related_player": setter})
 
     def rallies(self, user, match, home_points, away_points):
         """Play out one set score in a random order that only ends the set on its last rally."""

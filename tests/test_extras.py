@@ -78,15 +78,20 @@ def test_api_docs_are_served(api):
 @override_settings(DEBUG=True)
 def test_seed_demo_builds_a_consistent_dataset(db):
     call_command("seed_demo", password="Demo-pass-123", stdout=open("/dev/null", "w"))
-    assert Match.objects.filter(status="LIVE").count() == 1
-    assert Match.objects.filter(status="FINISHED").count() == 10
+    assert Match.objects.filter(status="LIVE").count() == 2  # football and volleyball
+    assert Match.objects.filter(status="FINISHED").count() == 14
+    vb_live = Match.objects.get(status="LIVE", sport__slug="volleyball")
+    assert (vb_live.home_score, vb_live.away_score) == (2, 1)
+    assert [(p.home_points, p.away_points) for p in vb_live.period_scores.all()][-1] == (14, 10)
     from matches.services import recalculate_score
     for m in Match.objects.filter(status="FINISHED", coverage_tier="FULL_LIVE"):
         before = (m.home_score, m.away_score)
         recalculate_score(m)
         assert (m.home_score, m.away_score) == before
-        if m.sport.slug == "basketball":
+        if m.sport.slug in ("basketball", "volleyball"):
             assert m.home_score != m.away_score
+        if m.sport.slug == "volleyball":
+            assert max(m.home_score, m.away_score) == 3
     with pytest.raises(CommandError):
         call_command("seed_demo", stdout=open("/dev/null", "w"))
 
