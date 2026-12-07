@@ -191,6 +191,12 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
                 "lineup_entries__player", "lineup_entries__position").get(pk=match.pk)
         return Response(lineups_payload(match))
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["get"], url_path="control-panel")
+    def control_panel(self, request, pk=None):
+        """Reporter screen: action buttons and each team's on-court / bench player grid."""
+        return Response(services.control_panel(request.user, self.get_object()))
+
     @extend_schema(request=EventWriteSerializer, responses=MatchEventSerializer(many=True))
     @action(detail=True, methods=["get", "post"], url_path="events")
     def events(self, request, pk=None):

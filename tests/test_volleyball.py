@@ -391,3 +391,33 @@ def test_volleyball_leaders(api, live_match, vb_reporter, vb_league):
     r = api().get(f"/api/v1/competitions/{vb_league.id}/leaders/", {"category": "servers"})
     assert [c["key"] for c in r.data["categories"]] == ["servers"]
     assert api().get("/api/v1/leaders/").status_code == 400
+
+
+def test_reporter_control_panel(api, live_match, vb_reporter, volleyball):
+    m = live_match
+    home = m.home_team
+    entries = [{"player": p.id, "is_starter": i < 6} for i, p in enumerate(home.roster)]
+    api(vb_reporter).put(f"/api/v1/matches/{m.id}/lineups/",
+                         {"team": home.id, "entries": entries}, format="json")
+    url = f"/api/v1/matches/{m.id}/control-panel/"
+    assert api().get(url).status_code in (401, 403)
+    data = api(vb_reporter).get(url).data
+    groups = {a["code"]: a["group"] for a in data["actions"]}
+    assert groups["ATTACK_KILL"] == "scoring" and groups["SERVICE_ERROR"] == "errors"
+    assert groups["DIG"] == "other" and groups["SUBSTITUTION"] == "substitutions"
+    kill = next(a for a in data["actions"] if a["code"] == "ATTACK_KILL")
+    assert kill["player_required"] and kill["related_player_role"] == "ASSIST"
+    assert not next(a for a in data["actions"] if a["code"] == "POINT")["player_required"]
+    assert len(data["teams"]["home"]["on_court"]) == 6 and len(data["teams"]["home"]["bench"]) == 2
+    assert data["teams"]["away"]["has_lineup"] is False
+    # a kill needs the player picked from the grid
+    r = point(api, vb_reporter, m, home, "ATTACK_KILL")
+    assert r.status_code == 400 and "player" in r.data
+    # a substitution moves players between court and bench
+    off, on = home.roster[2], home.roster[7]
+    r = point(api, vb_reporter, m, home, "SUBSTITUTION", player=off, related_player=on.id)
+    assert r.status_code == 201, r.data
+    data = api(vb_reporter).get(url).data["teams"]["home"]
+    court = {p["id"] for p in data["on_court"]}
+    assert on.id in court and off.id not in court
+    assert off.id in {p["id"] for p in data["bench"]}

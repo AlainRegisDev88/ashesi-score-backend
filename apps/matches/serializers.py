@@ -43,7 +43,7 @@ class MatchEventSerializer(serializers.ModelSerializer):
         et = obj.event_type
         return {"id": et.id, "code": et.code, "name": et.name, "points": et.points,
                 "credits_opponent": et.credits_opponent, "is_shootout": et.is_shootout,
-                "related_player_role": et.related_player_role}
+                "player_required": et.player_required, "related_player_role": et.related_player_role}
 
     def get_time_label(self, obj) -> str:
         return services.event_time_label(obj.match, obj.period, obj.clock_seconds)

@@ -542,6 +542,71 @@ def set_lineup(user, match_id, team, entries):
     return match
 
 
+# ---------------------------------------------------------------- reporter panel
+
+def _action_group(et):
+    if et.is_shootout:
+        return "shootout"
+    if et.points > 0 and et.credits_opponent:
+        return "errors"
+    if et.points > 0:
+        return "scoring"
+    if et.related_player_role == "PLAYER_IN":
+        return "substitutions"
+    return "other"
+
+
+def control_panel(user, match):
+    """What the reporter's screen needs: the action buttons, then a grid of each team's players.
+
+    The flow is: tap an action, tap the team's player who did it (and the assisting or
+    incoming player when the action has one). on_court follows substitutions logged so far.
+    """
+    require_reporter(user, match)
+    entries = list(match.lineup_entries.select_related("player", "position"))
+    subs = (match.events.filter(is_voided=False, event_type__related_player_role="PLAYER_IN")
+            .order_by("period", "clock_seconds", "id"))
+
+    def chip(e):
+        return {"id": e.player.id, "first_name": e.player.first_name, "last_name": e.player.last_name,
+                "photo": e.player.photo, "jersey_number": e.jersey_number,
+                "position": e.position.code if e.position else None}
+
+    teams = {}
+    for side, team in (("home", match.home_team), ("away", match.away_team)):
+        rows = {e.player_id: e for e in entries if e.team_id == team.id}
+        court = [pid for pid, e in rows.items() if e.is_starter]
+        for s in subs:
+            if s.team_id != team.id:
+                continue
+            if s.player_id in court:
+                court.remove(s.player_id)
+            if s.related_player_id in rows and s.related_player_id not in court:
+                court.append(s.related_player_id)
+        teams[side] = {
+            "team": {"id": team.id, "name": team.name, "short_name": team.short_name, "logo": team.logo},
+            "on_court": [chip(rows[pid]) for pid in court],
+            "bench": [chip(e) for pid, e in rows.items() if pid not in court],
+            "has_lineup": bool(rows),
+        }
+    actions = [{"id": et.id, "code": et.code, "name": et.name, "points": et.points,
+                "credits_opponent": et.credits_opponent, "player_required": et.player_required,
+                "related_player_role": et.related_player_role, "group": _action_group(et)}
+               for et in match.sport.event_types.filter(is_active=True)
+               if match.shootout_enabled or not et.is_shootout]
+    clock = MatchClock.objects.filter(match=match).first()
+    return {
+        "match": match.id, "status": match.status, "coverage_tier": match.coverage_tier,
+        "score": {"home": match.home_score, "away": match.away_score,
+                  "unit": "sets" if match.sport.uses_sets else "points",
+                  "periods": [{"period": p.period, "home": p.home_points, "away": p.away_points,
+                               "is_complete": p.is_complete} for p in match.period_scores.all()]},
+        "clock": clock_state(match, clock) if clock else None,
+        "actions": actions,
+        "teams": teams,
+    }
+
+
 # ---------------------------------------------------------------- events
 
 def create_event(user, match_id, data):
@@ -562,6 +627,8 @@ def create_event(user, match_id, data):
         if et.is_shootout and not match.shootout_enabled:
             raise ValidationError({"event_type": "Shootouts are not enabled for this match."})
 
+        if et.player_required and player is None:
+            raise ValidationError({"player": f"Pick the player for '{et.name}'."})
         day = match.scheduled_at.date()
         for field, p in (("player", player), ("related_player", related)):
             if p is not None and stint_for(p, team, day) is None:
