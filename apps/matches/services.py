@@ -544,6 +544,28 @@ def set_lineup(user, match_id, team, entries):
 
 # ---------------------------------------------------------------- reporter panel
 
+# ---------------------------------------------------------------- sendings-off
+
+# Sports where cards remove a player: a red card, or a second yellow, sends them off.
+# (A volleyball red card is a penalty point, not a sending-off, so it isn't listed.)
+SENDING_OFF_SPORTS = {"football"}
+
+
+def sent_off_players(match):
+    """Players sent off so far, as {player_id: team_id}. Voided cards don't count."""
+    if match.sport.slug not in SENDING_OFF_SPORTS:
+        return {}
+    yellows, out = {}, {}
+    cards = (match.events.filter(is_voided=False, player__isnull=False,
+                                 event_type__code__in=("YELLOW_CARD", "RED_CARD"))
+             .values_list("player_id", "team_id", "event_type__code"))
+    for pid, team_id, code in cards:
+        yellows[pid] = yellows.get(pid, 0) + (code == "YELLOW_CARD")
+        if code == "RED_CARD" or yellows[pid] >= 2:
+            out[pid] = team_id
+    return out
+
+
 def _action_group(et):
     if et.is_shootout:
         return "shootout"
@@ -572,6 +594,7 @@ def control_panel(user, match):
                 "photo": e.player.photo, "jersey_number": e.jersey_number,
                 "position": e.position.code if e.position else None}
 
+    sent_off = sent_off_players(match)
     teams = {}
     for side, team in (("home", match.home_team), ("away", match.away_team)):
         rows = {e.player_id: e for e in entries if e.team_id == team.id}
@@ -583,11 +606,13 @@ def control_panel(user, match):
                 court.remove(s.player_id)
             if s.related_player_id in rows and s.related_player_id not in court:
                 court.append(s.related_player_id)
+        court = [pid for pid in court if pid not in sent_off]
         teams[side] = {
             "team": {"id": team.id, "name": team.name, "short_name": team.short_name, "logo": team.logo},
             "on_court": [chip(rows[pid]) for pid in court],
-            "bench": [chip(e) for pid, e in rows.items() if pid not in court],
+            "bench": [chip(e) for pid, e in rows.items() if pid not in court and pid not in sent_off],
             "has_lineup": bool(rows),
+            "sent_off": sorted(pid for pid, tid in sent_off.items() if tid == team.id),
         }
     actions = [{"id": et.id, "code": et.code, "name": et.name, "points": et.points,
                 "credits_opponent": et.credits_opponent, "player_required": et.player_required,
@@ -641,6 +666,10 @@ def create_event(user, match_id, data):
             raise ValidationError({"related_player": f"{et.name} has no related player."})
         if player is not None and related is not None and player.id == related.id:
             raise ValidationError({"related_player": "Must be a different player."})
+        sent_off = sent_off_players(match)
+        for field, p in (("player", player), ("related_player", related)):
+            if p is not None and p.id in sent_off:
+                raise ValidationError({field: f"{p} has been sent off and can't take part any more."})
 
         if et.is_shootout:
             period = clock_seconds = None

@@ -285,3 +285,41 @@ def test_match_list_filters(api, match, fb_reporter, teams, venue, superadmin):
     assert api().get("/api/v1/matches/?date=2026-06-01").data["count"] == 2
     assert api(fb_reporter).get("/api/v1/matches/?assigned=me").data["count"] == 1
     assert api().get("/api/v1/matches/?friendly=true").data["count"] == 1
+
+
+def test_sent_off_player_takes_no_further_part(api, match, fb_reporter, football, teams):
+    lions = teams[0]
+    rep = api(fb_reporter)
+    for t in teams[:2]:
+        assert rep.put(f"/api/v1/matches/{match.id}/lineups/", lineup_payload(t)).status_code == 200
+    go_live(api, fb_reporter, match)
+    url = f"/api/v1/matches/{match.id}/events/"
+
+    def card(code, player):
+        return rep.post(url, {"event_type": et(football, code).id, "team": lions.id,
+                              "player": player.id, "period": 1, "clock_seconds": 600})
+
+    red_player, booked = lions.roster[3], lions.roster[4]
+    red = card("RED_CARD", red_player)
+    assert red.status_code == 201
+    again = card("RED_CARD", red_player)
+    assert again.status_code == 400 and "sent off" in str(again.data["player"])
+    assert card("YELLOW_CARD", red_player).status_code == 400
+    goal = rep.post(url, {"event_type": et(football, "GOAL").id, "team": lions.id,
+                          "player": lions.roster[9].id, "related_player": red_player.id,
+                          "period": 1, "clock_seconds": 700})
+    assert goal.status_code == 400 and "related_player" in goal.data
+
+    # A second yellow is a sending-off too.
+    assert card("YELLOW_CARD", booked).status_code == 201
+    assert card("YELLOW_CARD", booked).status_code == 201
+    assert card("YELLOW_CARD", booked).status_code == 400
+
+    panel = rep.get(f"/api/v1/matches/{match.id}/control-panel/").data["teams"]["home"]
+    assert panel["sent_off"] == sorted([red_player.id, booked.id])
+    on_pitch = {p["id"] for p in panel["on_court"] + panel["bench"]}
+    assert red_player.id not in on_pitch and booked.id not in on_pitch
+
+    # Voiding the mistaken red card brings the player back.
+    assert rep.post(f"{url}{red.data['id']}/void/").status_code == 200
+    assert card("YELLOW_CARD", red_player).status_code == 201
