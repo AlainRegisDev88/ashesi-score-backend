@@ -546,22 +546,33 @@ def set_lineup(user, match_id, team, entries):
 
 # ---------------------------------------------------------------- sendings-off
 
-# Sports where cards remove a player: a red card, or a second yellow, sends them off.
+# Sports where a player can be put out of a match.
+#   football:   a red card, or a second yellow, sends the player off. They aren't replaced.
+#   basketball: a fifth foul fouls the player out. They stay on court until substituted.
 # (A volleyball red card is a penalty point, not a sending-off, so it isn't listed.)
-SENDING_OFF_SPORTS = {"football"}
+REMOVAL_RULES = {
+    "football": {"codes": ("YELLOW_CARD", "RED_CARD"), "replaced": False},
+    "basketball": {"codes": ("FOUL",), "replaced": True},
+}
+FOULS_TO_FOUL_OUT = 5
 
 
 def sent_off_players(match):
-    """Players sent off so far, as {player_id: team_id}. Voided cards don't count."""
-    if match.sport.slug not in SENDING_OFF_SPORTS:
+    """Players put out of the match so far (sent off or fouled out), as {player_id: team_id}.
+
+    Voided events don't count.
+    """
+    rule = REMOVAL_RULES.get(match.sport.slug)
+    if rule is None:
         return {}
-    yellows, out = {}, {}
-    cards = (match.events.filter(is_voided=False, player__isnull=False,
-                                 event_type__code__in=("YELLOW_CARD", "RED_CARD"))
-             .values_list("player_id", "team_id", "event_type__code"))
-    for pid, team_id, code in cards:
-        yellows[pid] = yellows.get(pid, 0) + (code == "YELLOW_CARD")
-        if code == "RED_CARD" or yellows[pid] >= 2:
+    counts, out = {}, {}  # counts are per (player, event code)
+    events = (match.events.filter(is_voided=False, player__isnull=False,
+                                  event_type__code__in=rule["codes"])
+              .values_list("player_id", "team_id", "event_type__code"))
+    for pid, team_id, code in events:
+        n = counts[pid, code] = counts.get((pid, code), 0) + 1
+        if (code == "RED_CARD" or (code == "YELLOW_CARD" and n >= 2)
+                or (code == "FOUL" and n >= FOULS_TO_FOUL_OUT)):
             out[pid] = team_id
     return out
 
@@ -595,6 +606,7 @@ def control_panel(user, match):
                 "position": e.position.code if e.position else None}
 
     sent_off = sent_off_players(match)
+    replaced = REMOVAL_RULES.get(match.sport.slug, {}).get("replaced", False)
     teams = {}
     for side, team in (("home", match.home_team), ("away", match.away_team)):
         rows = {e.player_id: e for e in entries if e.team_id == team.id}
@@ -606,7 +618,8 @@ def control_panel(user, match):
                 court.remove(s.player_id)
             if s.related_player_id in rows and s.related_player_id not in court:
                 court.append(s.related_player_id)
-        court = [pid for pid in court if pid not in sent_off]
+        if not replaced:
+            court = [pid for pid in court if pid not in sent_off]
         teams[side] = {
             "team": {"id": team.id, "name": team.name, "short_name": team.short_name, "logo": team.logo},
             "on_court": [chip(rows[pid]) for pid in court],
@@ -667,9 +680,15 @@ def create_event(user, match_id, data):
         if player is not None and related is not None and player.id == related.id:
             raise ValidationError({"related_player": "Must be a different player."})
         sent_off = sent_off_players(match)
+        rule = REMOVAL_RULES.get(match.sport.slug, {})
+        out_word = "fouled out" if match.sport.slug == "basketball" else "been sent off"
         for field, p in (("player", player), ("related_player", related)):
-            if p is not None and p.id in sent_off:
-                raise ValidationError({field: f"{p} has been sent off and can't take part any more."})
+            if p is None or p.id not in sent_off:
+                continue
+            # A fouled-out basketball player may still be substituted off.
+            if field == "player" and role == "PLAYER_IN" and rule.get("replaced"):
+                continue
+            raise ValidationError({field: f"{p} has {out_word} and can't take part any more."})
 
         if et.is_shootout:
             period = clock_seconds = None
