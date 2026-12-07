@@ -3,9 +3,10 @@
     python manage.py seed_demo                 # password defaults to "ashesi-demo-2026"
     python manage.py seed_demo --password X
 
-Creates staff accounts for every role, venues, 4 football + 4 basketball teams with squads,
-one league per sport with finished results, a football match that is LIVE right now with a
-running clock, upcoming fixtures, a two-legged knockout cup, news and awards. All match data
+Creates staff accounts for every role, venues, 4 football + 4 basketball + 4 volleyball teams
+with squads, one league per sport with finished results, a football match that is LIVE right
+now with a running clock, a volleyball match LIVE in its 4th set, upcoming fixtures, a
+two-legged knockout cup, news and awards. All match data
 goes through the same services the API uses, so scores, stats and the audit log are consistent.
 """
 
@@ -27,7 +28,7 @@ from competitions.models import (
     RankingRule,
 )
 from content.models import Award, NewsArticle
-from matches import services
+from matches import services, sets
 from matches.models import Match, MatchClock, MatchReporter, Venue
 from sports.models import RULE_FIELDS, EventType, Position, Sport
 from teams.models import Manager, Player, SquadMembership, Team
@@ -40,6 +41,8 @@ LAST = ["Mensah", "Owusu", "Boateng", "Asante", "Nkrumah", "Addo", "Osei", "Dark
 
 FOOTBALL_TEAMS = ["Ashesi Lions", "Eagles FC", "Hilltop United", "Berekuso Rangers"]
 BASKETBALL_TEAMS = ["Ashesi Ballers", "Court Kings", "Hoop Dreams", "Slam Squad"]
+VOLLEYBALL_TEAMS = ["Spike Force", "Net Ninjas", "Block Party", "Dig Deep"]
+RALLY_KINDS = ["ATTACK_KILL"] * 4 + ["POINT"] * 2 + ["ACE", "BLOCK", "ERROR", "ERROR"]
 
 
 class Command(BaseCommand):
@@ -105,7 +108,8 @@ class Command(BaseCommand):
         comp = Competition.objects.create(
             sport=sport, name=name, competition_type=ctype, start_date=start, end_date=end,
             status=Competition.Status.ONGOING, points_for_win=sport.points_for_win,
-            points_for_draw=sport.points_for_draw, **data)
+            points_for_draw=sport.points_for_draw, points_for_narrow_win=sport.points_for_narrow_win,
+            points_for_narrow_loss=sport.points_for_narrow_loss, **data)
         for r in RankingRule.objects.filter(sport=sport):
             RankingRule.objects.create(competition=comp, priority=r.priority, criterion=r.criterion)
         return comp
@@ -140,12 +144,57 @@ class Command(BaseCommand):
                                                "related_player": assist, "period": period,
                                                "clock_seconds": seconds})
 
+    def rally(self, user, match, winner):
+        """One volleyball rally won by `winner`: a kill, ace, block, plain point or the other side's error."""
+        loser = match.away_team if winner.id == match.home_team_id else match.home_team
+        kind = self.rng.choice(RALLY_KINDS)
+        team = loser if kind == "ERROR" else winner
+        player = None if kind == "POINT" else self.rng.choice(self.rosters[team.id][:6])
+        services.create_event(user, match.pk, {"event_type": self.events["volleyball"][kind],
+                                               "team": team, "player": player})
+
+    def rallies(self, user, match, home_points, away_points):
+        """Play out one set score in a random order that only ends the set on its last rally."""
+        match.refresh_from_db()
+        period = match.home_score + match.away_score + 1
+        home, away = match.home_team, match.away_team
+        left = {home.id: home_points, away.id: away_points}
+        h = a = 0
+        for i in range(home_points + away_points):
+            last = i == home_points + away_points - 1
+            options = [t for t in (home, away) if left[t.id] and (last or not sets.set_is_won(
+                match, period, h + (t is home), a + (t is away)))]
+            team = self.rng.choice(options or [t for t in (home, away) if left[t.id]])
+            left[team.id] -= 1
+            h, a = h + (team is home), a + (team is away)
+            self.rally(user, match, team)
+
+    def play_sets(self, user, match):
+        """Random sets until a team has won the match."""
+        home_bias = self.rng.uniform(0.35, 0.65)
+        need = match.sets_to_win
+        while max(match.home_score, match.away_score) < need:
+            period = match.home_score + match.away_score + 1
+            target = match.set_target(period)
+            home_wins = self.rng.random() < home_bias
+            loser_points = self.rng.randint(target // 2, target - 2)
+            if self.rng.random() < 0.2:  # deuce
+                loser_points = target - 1 + self.rng.randint(0, 3)
+            win_points = max(target, loser_points + 2)
+            if home_wins:
+                self.rallies(user, match, win_points, loser_points)
+            else:
+                self.rallies(user, match, loser_points, win_points)
+            match.refresh_from_db()
+
     def play(self, user, match, finish=True):
         """Play a match through the API services: lineups, live, events, full time."""
         self.lineups(user, match)
         services.change_status(user, match.pk, Match.Status.LIVE)
         sport = match.sport
-        if sport.slug == "football":
+        if sport.uses_sets:
+            self.play_sets(user, match)
+        elif sport.slug == "football":
             for period in (1, 2):
                 for team in (match.home_team, match.away_team):
                     for _ in range(self.rng.choice([0, 0, 1, 1, 2])):
@@ -176,8 +225,9 @@ class Command(BaseCommand):
     def seed(self, password):
         football = Sport.objects.get(slug="football")
         basketball = Sport.objects.get(slug="basketball")
+        volleyball = Sport.objects.get(slug="volleyball")
         self.events = {s.slug: {e.code: e for e in EventType.objects.filter(sport=s)}
-                       for s in (football, basketball)}
+                       for s in (football, basketball, volleyball)}
 
         sup = self.user("super@demo.ashesiscore", "SUPER_ADMIN", None, password, "Super", "Admin")
         fb_admin = self.user("football.admin@demo.ashesiscore", "ADMIN", football, password, "Kofi", "Admin")
@@ -187,6 +237,10 @@ class Command(BaseCommand):
                            "Yaw", "Reporter")
         bb_rep = self.user("basketball.reporter@demo.ashesiscore", "REPORTER", basketball, password,
                            "Ama", "Reporter")
+        vb_admin = self.user("volleyball.admin@demo.ashesiscore", "ADMIN", volleyball, password,
+                             "Kojo", "Admin")
+        vb_rep = self.user("volleyball.reporter@demo.ashesiscore", "REPORTER", volleyball, password,
+                           "Abena", "Reporter")
 
         pitch = Venue.objects.create(name="Ashesi Main Pitch", slug="ashesi-main-pitch", capacity=800,
                                      description="Full-size grass pitch on the Berekuso campus.")
@@ -195,20 +249,24 @@ class Command(BaseCommand):
 
         fb_teams = [self.team(football, n, 16, sup) for n in FOOTBALL_TEAMS]
         bb_teams = [self.team(basketball, n, 10, sup) for n in BASKETBALL_TEAMS]
+        vb_teams = [self.team(volleyball, n, 9, sup) for n in VOLLEYBALL_TEAMS]
 
         now = timezone.now()
         fb_league = self.competition(football, "Ashesi Football League 2026", "LEAGUE",
                                      dt.date(2026, 9, 1), dt.date(2027, 4, 30))
         bb_league = self.competition(basketball, "Ashesi Basketball League 2026", "LEAGUE",
                                      dt.date(2026, 9, 1), dt.date(2027, 4, 30))
-        for comp, teams in ((fb_league, fb_teams), (bb_league, bb_teams)):
+        vb_league = self.competition(volleyball, "Ashesi Volleyball League 2026", "LEAGUE",
+                                     dt.date(2026, 9, 1), dt.date(2027, 4, 30))
+        for comp, teams in ((fb_league, fb_teams), (bb_league, bb_teams), (vb_league, vb_teams)):
             for t in teams:
                 CompetitionTeam.objects.create(competition=comp, team=t)
 
         # Round-robin: two rounds finished, one in progress / upcoming.
         rounds = [[(0, 1), (2, 3)], [(1, 2), (3, 0)], [(0, 2), (1, 3)]]
         for comp, teams, venue, admin, rep in ((fb_league, fb_teams, pitch, fb_admin, fb_rep),
-                                               (bb_league, bb_teams, court, bb_admin, bb_rep)):
+                                               (bb_league, bb_teams, court, bb_admin, bb_rep),
+                                               (vb_league, vb_teams, court, vb_admin, vb_rep)):
             for r, pairs in enumerate(rounds[:2]):
                 for i, (h, a) in enumerate(pairs):
                     when = now - dt.timedelta(days=14 - 7 * r, hours=i * 3)
@@ -230,6 +288,14 @@ class Command(BaseCommand):
         clock.is_running = True
         clock.last_started_at = now - dt.timedelta(minutes=16)
         clock.save()
+
+        # A volleyball match live in its 4th set: 2-1 in sets, 14-10 in set 4.
+        vb_live = self.match(vb_teams[0], vb_teams[1], court, vb_admin, None,
+                             now - dt.timedelta(minutes=75), vb_rep)
+        self.lineups(vb_rep, vb_live)
+        services.change_status(vb_rep, vb_live.pk, Match.Status.LIVE)
+        for home_points, away_points in ((25, 21), (22, 25), (25, 19), (14, 10)):
+            self.rallies(vb_rep, vb_live, home_points, away_points)
 
         # A SCORE_ONLY friendly in basketball, today, unassigned (shows on the dashboard).
         self.match(bb_teams[0], bb_teams[2], court, bb_admin, None, now + dt.timedelta(hours=5),
@@ -260,6 +326,7 @@ class Command(BaseCommand):
             (None, sup, "Welcome to AshesiScore", "Live scores, fixtures and standings for every Ashesi team."),
             (football, fb_rep, "Lions roar in league opener", "A strong start to the football season."),
             (basketball, bb_rep, "Court Kings stay unbeaten", "Another big night on the Ashesi court."),
+            (volleyball, vb_rep, "Volleyball league serves off", "Rally scoring comes to AshesiScore."),
         ]
         for sport, author, title, body in articles:
             NewsArticle.objects.create(sport=sport, author=author, title=title, slug=slugify(title), body=body,
