@@ -21,6 +21,19 @@ python manage.py createsuperuser   # becomes a SUPER_ADMIN
 python manage.py runserver
 ```
 
+On Windows, activate with `.venv\Scripts\activate` instead.
+
+### After pulling changes
+
+New code can bring new packages and database migrations. If the server fails to
+start with `ModuleNotFoundError` (e.g. `No module named 'PIL'`), or a page errors
+about a missing column, run:
+
+```bash
+pip install -r requirements.txt
+python manage.py migrate
+```
+
 Load demo data (empty database only; prints the demo logins):
 
 ```bash
