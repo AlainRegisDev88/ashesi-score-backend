@@ -1,22 +1,23 @@
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticatedOrReadOnly
-from .models import Sport, Position, EventType
-from .serializers import SportSerializer, PositionSerializer, EventTypeSerializer
+
+from .models import EventType, Position, Sport
+from .serializers import EventTypeSerializer, PositionSerializer, SportSerializer
+
 
 class SportViewSet(viewsets.ModelViewSet):
     queryset = Sport.objects.all()
     serializer_class = SportSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    lookup_field = 'slug'
+    lookup_field = "slug"
+    filterset_fields = ["is_active"]
+
 
 class PositionViewSet(viewsets.ModelViewSet):
-    queryset = Position.objects.all()
+    queryset = Position.objects.select_related("sport")
     serializer_class = PositionSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['sport']
+    filterset_fields = ["sport"]
+
 
 class EventTypeViewSet(viewsets.ModelViewSet):
-    queryset = EventType.objects.all()
+    queryset = EventType.objects.select_related("sport")
     serializer_class = EventTypeSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['sport', 'is_shootout']
+    filterset_fields = ["sport", "is_shootout", "is_active"]

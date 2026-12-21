@@ -1,30 +1,39 @@
+from django.db.models import Prefetch
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticatedOrReadOnly
-from .models import Team, Manager, Player, SquadMembership
-from .serializers import TeamSerializer, ManagerSerializer, PlayerSerializer, SquadMembershipSerializer
+
+from .models import Manager, Player, SquadMembership, Team
+from .serializers import ManagerSerializer, PlayerSerializer, SquadMembershipSerializer, TeamSerializer
+
 
 class TeamViewSet(viewsets.ModelViewSet):
-    queryset = Team.objects.all()
+    queryset = Team.objects.select_related("sport")
     serializer_class = TeamSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['sport', 'is_active']
-    lookup_field = 'slug'
+    filterset_fields = ["sport", "is_active"]
+    lookup_field = "slug"
+
 
 class ManagerViewSet(viewsets.ModelViewSet):
-    queryset = Manager.objects.all()
+    queryset = Manager.objects.select_related("team")
     serializer_class = ManagerSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['team']
+    filterset_fields = ["team", "is_active"]
+
 
 class PlayerViewSet(viewsets.ModelViewSet):
-    queryset = Player.objects.all()
+    queryset = Player.objects.prefetch_related(
+        Prefetch(
+            "squad_memberships",
+            queryset=SquadMembership.objects.select_related("team", "position", "player"),
+        )
+    )
     serializer_class = PlayerSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['is_active']
-    lookup_field = 'slug'
+    filterset_fields = ["is_active"]
+    lookup_field = "slug"
+
 
 class SquadMembershipViewSet(viewsets.ModelViewSet):
-    queryset = SquadMembership.objects.all()
+    queryset = SquadMembership.objects.select_related("player", "team", "position")
     serializer_class = SquadMembershipSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['team', 'player', 'sport']
+    filterset_fields = ["team", "player", "sport"]
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)

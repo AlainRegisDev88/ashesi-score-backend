@@ -1,70 +1,75 @@
-from django.shortcuts import render
-
+from django.db.models import Prefetch
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticatedOrReadOnly
+
 from .models import (
     Competition,
-    CompetitionTeam,
-    RankingRule,
     CompetitionStage,
+    CompetitionTeam,
+    KnockoutTie,
+    RankingRule,
     StageGroup,
     StageGroupTeam,
-    KnockoutTie,
 )
 from .serializers import (
     CompetitionSerializer,
-    CompetitionTeamSerializer,
-    RankingRuleSerializer,
     CompetitionStageSerializer,
+    CompetitionTeamSerializer,
+    KnockoutTieSerializer,
+    RankingRuleSerializer,
     StageGroupSerializer,
     StageGroupTeamSerializer,
-    KnockoutTieSerializer,
 )
 
+_TIES = KnockoutTie.objects.select_related("home_team", "away_team", "winner_team")
+_GROUPS = StageGroup.objects.prefetch_related(
+    Prefetch("group_teams", queryset=StageGroupTeam.objects.select_related("team"))
+)
+_STAGES = CompetitionStage.objects.prefetch_related(
+    Prefetch("groups", queryset=_GROUPS), Prefetch("knockout_ties", queryset=_TIES)
+)
+
+
 class CompetitionViewSet(viewsets.ModelViewSet):
-    queryset = Competition.objects.all()
+    queryset = Competition.objects.select_related("sport").prefetch_related(
+        "ranking_rules",
+        Prefetch("competition_teams", queryset=CompetitionTeam.objects.select_related("team")),
+        Prefetch("stages", queryset=_STAGES),
+    )
     serializer_class = CompetitionSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['sport', 'competition_type', 'status']
+    filterset_fields = ["sport", "competition_type", "status"]
 
 
 class CompetitionTeamViewSet(viewsets.ModelViewSet):
-    queryset = CompetitionTeam.objects.all()
+    queryset = CompetitionTeam.objects.select_related("team", "competition")
     serializer_class = CompetitionTeamSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['competition', 'team']
+    filterset_fields = ["competition", "team"]
 
 
 class RankingRuleViewSet(viewsets.ModelViewSet):
     queryset = RankingRule.objects.all()
     serializer_class = RankingRuleSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['competition']
+    filterset_fields = ["competition", "sport"]
 
 
 class CompetitionStageViewSet(viewsets.ModelViewSet):
-    queryset = CompetitionStage.objects.all()
+    queryset = _STAGES
     serializer_class = CompetitionStageSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['competition', 'stage_type']
+    filterset_fields = ["competition", "stage_type"]
 
 
 class StageGroupViewSet(viewsets.ModelViewSet):
-    queryset = StageGroup.objects.all()
+    queryset = _GROUPS
     serializer_class = StageGroupSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['stage']
+    filterset_fields = ["stage"]
 
 
 class StageGroupTeamViewSet(viewsets.ModelViewSet):
-    queryset = StageGroupTeam.objects.all()
+    queryset = StageGroupTeam.objects.select_related("team", "group__stage")
     serializer_class = StageGroupTeamSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['group', 'team']
+    filterset_fields = ["group", "team"]
 
 
 class KnockoutTieViewSet(viewsets.ModelViewSet):
-    queryset = KnockoutTie.objects.all()
+    queryset = _TIES
     serializer_class = KnockoutTieSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    filterset_fields = ['stage']
+    filterset_fields = ["stage"]

@@ -7,7 +7,7 @@ from .views import (
 
 router = DefaultRouter()
 router.register(r'venues', VenueViewSet)
-router.register(r'matches', MatchViewSet)
+router.register(r'matches', MatchViewSet, basename='match')
 router.register(r'clocks', MatchClockViewSet)
 router.register(r'reporters', MatchReporterViewSet)
 router.register(r'lineups', LineupEntryViewSet)

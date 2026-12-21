@@ -18,8 +18,9 @@ class MatchClockInline(admin.StackedInline):
 
 @admin.register(Venue)
 class VenueAdmin(admin.ModelAdmin):
-    list_display = ("name", "capacity")
+    list_display = ("name", "capacity", "is_active")
     search_fields = ("name",)
+    prepopulated_fields = {"slug": ("name",)}
 
 @admin.register(Match)
 class MatchAdmin(admin.ModelAdmin):
@@ -47,6 +48,6 @@ class LineupEntryAdmin(admin.ModelAdmin):
 
 @admin.register(MatchEvent)
 class MatchEventAdmin(admin.ModelAdmin):
-    list_display = ("match", "event_type", "team", "player", "clock_seconds", "is_voided")
+    list_display = ("match", "event_type", "team", "player", "period", "clock_seconds", "is_voided")
     list_filter = ("is_voided", "event_type", "team")
     search_fields = ("player__first_name", "player__last_name", "match__home_team__name")
