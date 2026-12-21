@@ -18,6 +18,7 @@ pip install -r requirements.txt
 cp .env.example .env               # then edit the values
 createdb ashesiscore_db            # or create it in pgAdmin
 python manage.py migrate
+python manage.py seed_sports       # football + basketball reference data
 python manage.py createsuperuser   # asks for email + password
 python manage.py runserver
 ```
@@ -56,9 +57,31 @@ Match behaviour (Data Model v2, sections 4.13–4.17 and 8):
 - **Events** are never deleted. Use `POST /matches/events/{id}/void/`.
 - **Clock.** `POST /matches/clocks/{match_id}/start/`, `.../pause/` and `.../correct/`. Corrections are written to the audit log.
 
+## Who can do what
+
+These rules come from SRD section 3 and Data Model v2 section 8, as amended by the v3.0 Addendum (12.1).
+
+| Role | Can change |
+| --- | --- |
+| Public (no login) | Nothing. Can read everything except drafts, users and the audit log. |
+| Reporter (one sport) | On matches they are assigned to: events, lineups, the clock, and the match `status` only. Can also publish news and awards for their sport. |
+| Admin (one sport) | Competitions of their sport, including teams, stages, groups, ties and ranking rules. Schedules and edits that sport's matches (rules fields only before kickoff) and assigns reporters. Has Reporter powers on every match of the sport. |
+| Super Admin | Everything: sports, teams, players, managers, squads, venues, users, ranking-rule templates, general news. The only role that can edit a FINISHED match or delete one. |
+
+Every write is recorded in the audit log (`/api/v1/core/audit-logs/`, Super Admin only). Passwords are never logged. Deleting something that other records point to returns `409`: deactivate, close or cancel it instead.
+
+## Stats (derived, never stored)
+
+| Path | Returns |
+| --- | --- |
+| `GET /competitions/competitions/{id}/standings/` | League table plus one table per group. Ties are broken by the competition's ranking rules, including head-to-head. |
+| `GET /competitions/stage-groups/{id}/standings/` | One group's table |
+| `GET /competitions/competitions/{id}/top-scorers/?limit=20` | Goals or points per player. Own goals and shootout kicks are excluded. |
+| `GET /teams/players/{slug}/stats/` | Appearances, starts, goals, assists, own goals, minutes played and counts per event type. Filter with `?competition=`, `?team=`, `?sport=` or `?friendlies=false`. |
+
+These count FINISHED matches and non-voided events only. Minutes played assumes a count-up clock that runs from kickoff (football). For count-down sports such as basketball it is `null`.
+
 ## Not done yet
 
-- Role-based permissions: Admin and Reporter sport scoping, assigned-match checks, and Super Admin–only edits of finished matches. For now any logged-in user can write.
-- Response shapes from API Contract v2.0, such as the per-coverage-tier match detail.
-- Standings, top scorers and player stats endpoints (derived data, section 6).
-- Seed data for football and basketball (positions, event types, ranking-rule templates).
+- API Contract v2.0 response shapes. So far only the rule that a RESULTS_ONLY match shows null scores until it is finished is applied. The rest needs the contract document.
+- Bracket progression: knockout winners are set by hand, as the v3.0 Addendum (12.8) decides for v1.

@@ -99,19 +99,11 @@ def ensure_clock(user, match):
         MatchClock.objects.get_or_create(match=match, defaults={"updated_by": user})
 
 
-def _plain(value):
-    return value.pk if hasattr(value, "pk") else value
-
-
 @transaction.atomic
-def update_event(user, serializer):
+def update_event(serializer):
     """Save an edited event and recalculate the score under the match lock."""
     match = Match.objects.select_for_update().get(pk=serializer.instance.match_id)
-    fields = list(serializer.validated_data)
-    before = {f: _plain(getattr(serializer.instance, f)) for f in fields}
     event = serializer.save()
-    after = {f: _plain(getattr(event, f)) for f in fields}
-    log_action(user, AuditLog.Action.UPDATE, event, before=before, after=after)
     recalculate_score(match)
     return event
 

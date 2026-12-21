@@ -176,6 +176,20 @@ class MatchListSerializer(serializers.ModelSerializer):
             "home_shootout_score", "away_shootout_score", "coverage_tier",
         ]
 
+    SCORE_FIELDS = ("home_score", "away_score", "home_shootout_score", "away_shootout_score")
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # RESULTS_ONLY matches show no score until the result is in
+        # (API Contract v2: null scores until FINISHED).
+        if (
+            instance.coverage_tier == Match.CoverageTier.RESULTS_ONLY
+            and instance.status != Match.Status.FINISHED
+        ):
+            for field in self.SCORE_FIELDS:
+                data[field] = None
+        return data
+
 
 class MatchSerializer(MatchListSerializer):
     """

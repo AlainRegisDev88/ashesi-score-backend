@@ -106,3 +106,39 @@ def match(football, competition, teams, venue, super_admin):
         sport=football, competition=competition, home_team=teams[0], away_team=teams[1],
         venue=venue, scheduled_at=timezone.now(), created_by=super_admin, shootout_enabled=True,
     )
+
+
+@pytest.fixture
+def basketball(db):
+    return Sport.objects.create(
+        name="Basketball", slug="basketball", clock_direction="DOWN", period_label="Quarter",
+        starters_count=5, points_for_win=2, points_for_draw=None, period_count=4,
+        period_length_seconds=600, extra_time_enabled=True, extra_time_period_length_seconds=300,
+    )
+
+
+@pytest.fixture
+def football_admin(football):
+    return User.objects.create_user(
+        email="admin@example.com", password="pass-12345-word", role="ADMIN", sport=football
+    )
+
+
+@pytest.fixture
+def basketball_admin(basketball):
+    return User.objects.create_user(
+        email="bball-admin@example.com", password="pass-12345-word", role="ADMIN", sport=basketball
+    )
+
+
+@pytest.fixture
+def client_for(db):
+    """client_for(user) -> an APIClient logged in as that user (None = public)."""
+
+    def make(user=None):
+        client = APIClient()
+        if user is not None:
+            client.force_authenticate(user)
+        return client
+
+    return make
