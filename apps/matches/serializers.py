@@ -1,21 +1,17 @@
+
 from rest_framework import serializers
 
-from competitions.models import CompetitionStage, CompetitionTeam
-from core.serializers import current_value
-from sports.models import RULES_FIELDS, EventType, copy_rules
-from teams.models import SquadMembership
+from accounts.models import User
+from competitions.models import CompetitionTeam, StageGroupTeam
+from core.permissions import is_staff_of, is_super_admin
+from sports.models import RULE_FIELDS, CoverageTier, EventType, Position
+from sports.rules import effective, set_rule_errors
+from teams.models import Player, Team
+from teams.serializers import PlayerChipSerializer, TeamChipSerializer
 
-from .services import ensure_clock, status_timestamps
-from .models import LineupEntry, Match, MatchClock, MatchEvent, MatchReporter, Venue
-
-
-def has_stint(player, team, day):
-    return SquadMembership.objects.filter(player=player, team=team).covering(day).exists()
-
-
-def check_team_in_match(match, team, field="team"):
-    if team.pk not in (match.home_team_id, match.away_team_id):
-        raise serializers.ValidationError({field: "Team is not playing in this match."})
+from . import services
+from .models import LineupEntry, Match, MatchEvent, Venue
+from .participation import minutes, plus_minus
 
 
 class VenueSerializer(serializers.ModelSerializer):
@@ -24,258 +20,378 @@ class VenueSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "slug", "description", "capacity", "photo", "is_active"]
 
 
-class MatchClockSerializer(serializers.ModelSerializer):
-    elapsed_seconds = serializers.SerializerMethodField()
-    display_seconds = serializers.SerializerMethodField()
-
+class VenueChipSerializer(serializers.ModelSerializer):
     class Meta:
-        model = MatchClock
-        fields = [
-            "match", "current_period", "is_running", "accumulated_seconds", "last_started_at",
-            "added_time_seconds", "elapsed_seconds", "display_seconds", "updated_by", "updated_at",
-        ]
-        read_only_fields = fields
-
-    def get_elapsed_seconds(self, obj):
-        return obj.elapsed_seconds()
-
-    def get_display_seconds(self, obj):
-        return obj.display_seconds()
+        model = Venue
+        fields = ["id", "name", "slug"]
 
 
-class ClockCorrectionSerializer(serializers.Serializer):
-    elapsed_seconds = serializers.IntegerField(min_value=0, required=False)
-    current_period = serializers.IntegerField(min_value=1, required=False)
-    added_time_seconds = serializers.IntegerField(min_value=0, required=False)
-
-    def validate(self, attrs):
-        if not attrs:
-            raise serializers.ValidationError("Send at least one value to correct.")
-        return attrs
-
-
-class MatchReporterSerializer(serializers.ModelSerializer):
-    user_email = serializers.EmailField(source="user.email", read_only=True)
-
-    class Meta:
-        model = MatchReporter
-        fields = ["id", "match", "user", "user_email", "assigned_by", "assigned_at"]
-        read_only_fields = ["assigned_by", "assigned_at"]
-
-    def validate(self, attrs):
-        match = current_value(self, attrs, "match")
-        user = current_value(self, attrs, "user")
-        if user.role != user.Role.REPORTER:
-            raise serializers.ValidationError({"user": "Only Reporters can be assigned to a match."})
-        if user.sport_id != match.sport_id:
-            raise serializers.ValidationError({"user": "Reporter must cover the match's sport."})
-        return attrs
-
-
-class LineupEntrySerializer(serializers.ModelSerializer):
-    player_name = serializers.CharField(source="player.full_name", read_only=True)
-    position_name = serializers.CharField(source="position.name", read_only=True, default=None)
-
-    class Meta:
-        model = LineupEntry
-        fields = [
-            "id", "match", "team", "player", "player_name", "position", "position_name",
-            "jersey_number", "is_starter",
-        ]
-
-    def validate(self, attrs):
-        match = current_value(self, attrs, "match")
-        team = current_value(self, attrs, "team")
-        player = current_value(self, attrs, "player")
-        position = current_value(self, attrs, "position")
-        check_team_in_match(match, team)
-        if not has_stint(player, team, match.scheduled_at.date()):
-            raise serializers.ValidationError({"player": "Player is not in this team's squad on the match date."})
-        if position is not None and position.sport_id != match.sport_id:
-            raise serializers.ValidationError({"position": "Position must belong to the match's sport."})
-        return attrs
-
+# ------------------------------------------------------------------ read shapes
 
 class MatchEventSerializer(serializers.ModelSerializer):
-    event_type_name = serializers.CharField(source="event_type.name", read_only=True)
-    player_name = serializers.CharField(source="player.full_name", read_only=True, default=None)
-    related_player_name = serializers.CharField(
-        source="related_player.full_name", read_only=True, default=None
-    )
+    event_type = serializers.SerializerMethodField()
+    player = PlayerChipSerializer(read_only=True)
+    related_player = PlayerChipSerializer(read_only=True)
+    time_label = serializers.SerializerMethodField()
 
     class Meta:
         model = MatchEvent
-        fields = [
-            "id", "match", "event_type", "event_type_name", "team",
-            "player", "player_name", "related_player", "related_player_name",
-            "period", "clock_seconds", "created_by", "created_at",
-            "is_voided", "voided_by", "voided_at",
-        ]
-        read_only_fields = ["created_by", "created_at", "is_voided", "voided_by", "voided_at"]
+        fields = ["id", "event_type", "team", "player", "related_player", "period",
+                  "clock_seconds", "time_label", "is_voided", "created_at", "created_by",
+                  "voided_at", "voided_by"]
 
-    def validate(self, attrs):
-        if self.instance is not None and attrs.get("match", self.instance.match) != self.instance.match:
-            raise serializers.ValidationError({"match": "An event cannot be moved to another match."})
-        if self.instance is not None and self.instance.is_voided:
-            raise serializers.ValidationError("A voided event cannot be edited.")
-        match = current_value(self, attrs, "match")
-        event_type = current_value(self, attrs, "event_type")
-        team = current_value(self, attrs, "team")
-        player = current_value(self, attrs, "player")
-        related = current_value(self, attrs, "related_player")
-        period = current_value(self, attrs, "period")
-        clock_seconds = current_value(self, attrs, "clock_seconds")
+    def get_event_type(self, obj) -> dict:
+        et = obj.event_type
+        return {"id": et.id, "code": et.code, "name": et.name, "points": et.points,
+                "credits_opponent": et.credits_opponent, "is_shootout": et.is_shootout,
+                "player_required": et.player_required, "related_player_role": et.related_player_role}
 
-        if event_type.sport_id != match.sport_id:
-            raise serializers.ValidationError({"event_type": "Event type must belong to the match's sport."})
-        check_team_in_match(match, team)
+    def get_time_label(self, obj) -> str:
+        return services.event_time_label(obj.match, obj.period, obj.clock_seconds)
 
-        if event_type.is_shootout:
-            if not match.shootout_enabled:
-                raise serializers.ValidationError({"event_type": "Shootouts are not enabled for this match."})
-            if period is not None or clock_seconds is not None:
-                raise serializers.ValidationError("Shootout kicks have no period or clock time.")
-        elif period is None or clock_seconds is None:
-            raise serializers.ValidationError("period and clock_seconds are required for this event.")
-        elif period > match.period_count and not match.extra_time_enabled:
-            raise serializers.ValidationError({"period": "Extra time is not enabled for this match."})
 
-        day = match.scheduled_at.date()
-        if player is not None and not has_stint(player, team, day):
-            raise serializers.ValidationError({"player": "Player is not in this team's squad on the match date."})
+class LineupEntrySerializer(serializers.ModelSerializer):
+    player = PlayerChipSerializer(read_only=True)
+    position = serializers.SerializerMethodField()
 
-        role = event_type.related_player_role
-        if role == EventType.RelatedPlayerRole.NONE and related is not None:
-            raise serializers.ValidationError({"related_player": "This event type takes no related player."})
-        if related is not None:
-            if related == player:
-                raise serializers.ValidationError({"related_player": "Must be a different player."})
-            if not has_stint(related, team, day):
-                raise serializers.ValidationError(
-                    {"related_player": "Player is not in this team's squad on the match date."}
-                )
-        return attrs
+    class Meta:
+        model = LineupEntry
+        fields = ["id", "player", "position", "jersey_number", "is_starter"]
+
+    def get_position(self, obj) -> dict | None:
+        return {"id": obj.position.id, "code": obj.position.code, "name": obj.position.name} \
+            if obj.position else None
+
+
+def formation(starters):
+    """Football shape from the starters' positions, e.g. "4-3-3" (None if positions are missing)."""
+    rows = {"DF": 0, "MF": 0, "FW": 0}
+    for e in starters:
+        code = e.position.code if e.position else None
+        if code == "GK":
+            continue
+        if code not in rows:
+            return None
+        rows[code] += 1
+    return "-".join(str(n) for n in rows.values() if n) or None
+
+
+def lineups_payload(match):
+    entries = sorted(match.lineup_entries.all(), key=lambda e: (not e.is_starter, e.id))
+    played = minutes(match) if entries else {}
+    pm = plus_minus(match) if entries and match.sport.slug == "basketball" else {}
+    out = {}
+    for side, team_id in (("home", match.home_team_id), ("away", match.away_team_id)):
+        rows = [e for e in entries if e.team_id == team_id]
+        starters = [e for e in rows if e.is_starter]
+
+        def dump(items):
+            data = LineupEntrySerializer(items, many=True).data
+            for row, e in zip(data, items, strict=True):
+                p = played.get(e.player_id)
+                row["minutes"] = None if p is None or p["seconds"] is None else p["seconds"] // 60
+                row["sets_played"] = None if p is None else p["sets"]
+                row["subbed_on"] = None if p is None else p["subbed_on"]
+                row["subbed_off"] = None if p is None else p["subbed_off"]
+                row["sent_off"] = bool(p and p["sent_off"])
+                row["plus_minus"] = pm.get(e.player_id) if pm else None
+            return data
+
+        out[side] = {
+            "formation": formation(starters) if match.sport.slug == "football" else None,
+            "starters": dump(starters),
+            "bench": dump([e for e in rows if not e.is_starter]),
+        }
+    return out
 
 
 class MatchListSerializer(serializers.ModelSerializer):
-    """Light shape for lists and live feeds: no lineups or events."""
+    """Compact shape for live cards and fixture/result rows."""
 
-    home_team_name = serializers.CharField(source="home_team.name", read_only=True)
-    away_team_name = serializers.CharField(source="away_team.name", read_only=True)
-    venue_name = serializers.CharField(source="venue.name", read_only=True)
-    sport_name = serializers.CharField(source="sport.name", read_only=True)
-    competition_name = serializers.CharField(source="competition.name", read_only=True, default=None)
+    sport = serializers.SerializerMethodField()
+    competition = serializers.SerializerMethodField()
+    home_team = TeamChipSerializer(read_only=True)
+    away_team = TeamChipSerializer(read_only=True)
+    venue = VenueChipSerializer(read_only=True)
+    score = serializers.SerializerMethodField()
+    clock = serializers.SerializerMethodField()
+    winner_team_id = serializers.IntegerField(source="winner_id", read_only=True)
+    is_friendly = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Match
-        fields = [
-            "id", "sport", "sport_name", "competition", "competition_name", "stage", "group",
-            "knockout_tie", "leg_number", "home_team", "home_team_name", "away_team",
-            "away_team_name", "venue", "venue_name", "scheduled_at", "status",
-            "started_at", "finished_at", "home_score", "away_score",
-            "home_shootout_score", "away_shootout_score", "coverage_tier",
-        ]
+        fields = ["id", "sport", "competition", "is_friendly", "stage", "group", "knockout_tie",
+                  "leg_number", "home_team", "away_team", "venue", "scheduled_at", "status",
+                  "coverage_tier", "score", "winner_team_id", "clock", "started_at", "finished_at"]
 
-    SCORE_FIELDS = ("home_score", "away_score", "home_shootout_score", "away_shootout_score")
+    def get_sport(self, obj) -> dict:
+        s = obj.sport
+        return {"id": s.id, "name": s.name, "slug": s.slug, "scoring_mode": s.scoring_mode,
+                "has_clock": s.has_clock, "clock_direction": s.clock_direction,
+                "period_label": s.period_label}
 
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        # RESULTS_ONLY matches show no score until the result is in
-        # (API Contract v2: null scores until FINISHED).
-        if (
-            instance.coverage_tier == Match.CoverageTier.RESULTS_ONLY
-            and instance.status != Match.Status.FINISHED
-        ):
-            for field in self.SCORE_FIELDS:
-                data[field] = None
-        return data
+    def get_competition(self, obj) -> dict | None:
+        c = obj.competition
+        return ({"id": c.id, "name": c.name, "competition_type": c.competition_type, "logo": c.logo}
+                if c else None)
+
+    def get_score(self, obj) -> dict | None:
+        # RESULTS_ONLY: nothing is shown until the match is finished.
+        if obj.coverage_tier == CoverageTier.RESULTS_ONLY and obj.status != Match.Status.FINISHED:
+            return None
+        if obj.status in (Match.Status.SCHEDULED, Match.Status.POSTPONED, Match.Status.CANCELLED):
+            return None
+        return {"home": obj.home_score, "away": obj.away_score,
+                "home_shootout": obj.home_shootout_score, "away_shootout": obj.away_shootout_score,
+                "unit": "sets" if obj.sport.uses_sets else "points",
+                "periods": [{"period": p.period, "label": services.period_label(obj, p.period),
+                             "home": p.home_points, "away": p.away_points,
+                             "is_complete": p.is_complete, "winner": p.winner_side}
+                            for p in obj.period_scores.all()]}
+
+    def get_clock(self, obj) -> dict | None:
+        if obj.coverage_tier != CoverageTier.FULL_LIVE or obj.status != Match.Status.LIVE:
+            return None
+        clock = getattr(obj, "clock", None)
+        return services.clock_state(obj, clock) if clock else None
 
 
-class MatchSerializer(MatchListSerializer):
-    """
-    Full match. Scores are read-only: they come from logged events. On create,
-    rules-block fields left out of the request are copied from the competition,
-    or from the sport for a friendly.
-    """
+class MatchDetailSerializer(MatchListSerializer):
+    """Match Detail: content depends on coverage_tier (UI Spec 2.10)."""
 
-    clock = MatchClockSerializer(read_only=True)
-    reporters = MatchReporterSerializer(many=True, read_only=True)
-    lineups = LineupEntrySerializer(many=True, read_only=True)
-    events = MatchEventSerializer(many=True, read_only=True)
+    rules = serializers.SerializerMethodField()
+    stage_detail = serializers.SerializerMethodField()
+    aggregate = serializers.SerializerMethodField()
+    events = serializers.SerializerMethodField()
+    lineups = serializers.SerializerMethodField()
+    reporters = serializers.SerializerMethodField()
 
     class Meta(MatchListSerializer.Meta):
         fields = MatchListSerializer.Meta.fields + [
-            f for f in RULES_FIELDS if f != "coverage_tier"
-        ] + ["created_by", "clock", "reporters", "lineups", "events"]
-        read_only_fields = [
-            "started_at", "finished_at", "home_score", "away_score",
-            "home_shootout_score", "away_shootout_score", "created_by",
-        ]
+            "rules", "stage_detail", "aggregate", "events", "lineups", "reporters"]
+
+    def get_rules(self, obj) -> dict:
+        rules = obj.rules_dict()
+        if obj.sport.uses_sets:
+            rules["sets_to_win"] = obj.sets_to_win
+        return rules
+
+    def get_stage_detail(self, obj) -> dict | None:
+        if not obj.stage_id:
+            return None
+        return {"stage": {"id": obj.stage.id, "name": obj.stage.name,
+                          "stage_type": obj.stage.stage_type},
+                "group": {"id": obj.group.id, "name": obj.group.name} if obj.group_id else None,
+                "knockout_tie": obj.knockout_tie_id}
+
+    def get_aggregate(self, obj) -> dict | None:
+        """Aggregate score for the second leg of a two-legged tie."""
+        if not (obj.knockout_tie_id and obj.leg_number == 2):
+            return None
+        totals = {obj.home_team_id: 0, obj.away_team_id: 0}
+        for m in obj.knockout_tie.matches.exclude(status__in=["SCHEDULED", "POSTPONED", "CANCELLED"]):
+            totals[m.home_team_id] = totals.get(m.home_team_id, 0) + m.home_score
+            totals[m.away_team_id] = totals.get(m.away_team_id, 0) + m.away_score
+        return {"home": totals[obj.home_team_id], "away": totals[obj.away_team_id]}
+
+    def get_events(self, obj) -> list[dict] | None:
+        if obj.coverage_tier != CoverageTier.FULL_LIVE:
+            return None
+        events = [e for e in obj.events.all() if not e.is_voided]
+        return MatchEventSerializer(events, many=True).data
+
+    def get_lineups(self, obj) -> dict | None:
+        if obj.coverage_tier == CoverageTier.RESULTS_ONLY:
+            return None
+        return lineups_payload(obj)
+
+    def get_reporters(self, obj) -> list[dict] | None:
+        request = self.context.get("request")
+        if not (request and is_staff_of(request.user, obj.sport_id)):
+            return None
+        return [{"id": r.user.id, "email": r.user.email, "first_name": r.user.first_name,
+                 "last_name": r.user.last_name} for r in obj.reporters.all()]
+
+
+# ------------------------------------------------------------------ write shapes
+
+class MatchWriteSerializer(serializers.ModelSerializer):
+    """Create / edit a match. Rules default from the competition (or sport, for friendlies)."""
+
+    reporters = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(role=User.Role.REPORTER, is_active=True),
+        many=True, required=False, write_only=True)
+
+    class Meta:
+        model = Match
+        fields = ["id", "sport", "competition", "stage", "group", "knockout_tie", "leg_number",
+                  "home_team", "away_team", "venue", "scheduled_at", "reporters", *RULE_FIELDS]
+        extra_kwargs = {f: {"required": False} for f in RULE_FIELDS}
 
     def validate(self, attrs):
-        sport = current_value(self, attrs, "sport")
-        competition = current_value(self, attrs, "competition")
-        stage = current_value(self, attrs, "stage")
-        group = current_value(self, attrs, "group")
-        tie = current_value(self, attrs, "knockout_tie")
-        leg = current_value(self, attrs, "leg_number")
-        home = current_value(self, attrs, "home_team")
-        away = current_value(self, attrs, "away_team")
+        inst = self.instance
+        get = lambda f: attrs.get(f, getattr(inst, f, None))  # noqa: E731
+        sport, comp = get("sport"), get("competition")
+        home, away = get("home_team"), get("away_team")
+        stage, group, tie, leg = get("stage"), get("group"), get("knockout_tie"), get("leg_number")
+        user = self.context["request"].user
+        errors = {}
 
+        if inst is not None:
+            if "sport" in attrs and attrs["sport"] != inst.sport:
+                errors["sport"] = "A match's sport can't be changed."
+            changing_rules = any(f in attrs and attrs[f] != getattr(inst, f) for f in RULE_FIELDS)
+            if changing_rules and inst.status != Match.Status.SCHEDULED and not is_super_admin(user):
+                errors["coverage_tier"] = "Rules can only be edited until kick-off."
         if home == away:
-            raise serializers.ValidationError({"away_team": "A team cannot play itself."})
-        for field, team in (("home_team", home), ("away_team", away)):
-            if team.sport_id != sport.pk:
-                raise serializers.ValidationError({field: "Team must play the match's sport."})
-
-        if competition is not None:
-            if competition.sport_id != sport.pk:
-                raise serializers.ValidationError({"competition": "Competition must be for the match's sport."})
-            registered = set(
-                CompetitionTeam.objects.filter(
-                    competition=competition, team__in=[home, away]
-                ).values_list("team_id", flat=True)
-            )
-            if registered != {home.pk, away.pk}:
-                raise serializers.ValidationError("Both teams must be registered in the competition.")
-        elif stage is not None:
-            raise serializers.ValidationError({"stage": "A friendly (no competition) cannot have a stage."})
-
-        if stage is not None:
-            if stage.competition_id != competition.pk:
-                raise serializers.ValidationError({"stage": "Stage must belong to the match's competition."})
-            if stage.stage_type == CompetitionStage.StageType.GROUP:
-                if group is None or tie is not None or group.stage_id != stage.pk:
-                    raise serializers.ValidationError({"group": "A GROUP-stage match needs a group from that stage."})
+            errors["away_team"] = "Home and away teams must differ."
+        for f, team in (("home_team", home), ("away_team", away)):
+            if team and team.sport_id != sport.id:
+                errors[f] = "Team must play this match's sport."
+        if comp:
+            if comp.sport_id != sport.id:
+                errors["competition"] = "Competition belongs to another sport."
+            registered = set(CompetitionTeam.objects.filter(competition=comp)
+                             .values_list("team_id", flat=True))
+            for f, team in (("home_team", home), ("away_team", away)):
+                if team and team.id not in registered:
+                    errors[f] = "Team isn't registered in this competition."
+        elif stage:
+            errors["stage"] = "A friendly can't belong to a stage."
+        if stage:
+            if comp and stage.competition_id != comp.id:
+                errors["stage"] = "Stage belongs to another competition."
+            if stage.stage_type == "GROUP":
+                if not group or group.stage_id != stage.id:
+                    errors["group"] = "Pick a group of this stage."
+                elif tie:
+                    errors["knockout_tie"] = "Group-stage matches have no knockout tie."
+                else:
+                    in_group = set(StageGroupTeam.objects.filter(group=group)
+                                   .values_list("team_id", flat=True))
+                    if home.id not in in_group or away.id not in in_group:
+                        errors["group"] = "Both teams must be in this group."
             else:
-                if tie is None or group is not None or tie.stage_id != stage.pk:
-                    raise serializers.ValidationError(
-                        {"knockout_tie": "A KNOCKOUT-stage match needs a tie from that stage."}
-                    )
-            if leg is not None and not stage.two_legged:
-                raise serializers.ValidationError({"leg_number": "Only two-legged ties have legs."})
-        elif group is not None or tie is not None:
-            raise serializers.ValidationError("Set the stage when setting a group or knockout tie.")
+                if not tie or tie.stage_id != stage.id:
+                    errors["knockout_tie"] = "Pick a tie of this stage."
+                elif group:
+                    errors["group"] = "Knockout matches have no group."
+                elif tie.home_team_id and tie.away_team_id and \
+                        {tie.home_team_id, tie.away_team_id} != {home.id, away.id}:
+                    errors["knockout_tie"] = "Teams don't match this tie."
+                if stage.two_legged and leg not in (1, 2):
+                    errors["leg_number"] = "Two-legged ties need leg_number 1 or 2."
+                if not stage.two_legged and leg is not None:
+                    errors["leg_number"] = "Only two-legged ties have legs."
+        elif group or tie or leg:
+            errors["stage"] = "Set a stage when using group, knockout_tie or leg_number."
+        venue = get("venue")
+        if venue and not venue.is_active and (inst is None or "venue" in attrs):
+            errors["venue"] = "Venue is not active."
+        for reporter in attrs.get("reporters", []):
+            if reporter.sport_id != sport.id:
+                errors["reporters"] = f"{reporter.email} reports on another sport."
+        if sport is not None:
+            errors.update(set_rule_errors(sport.uses_sets, effective(attrs, inst, comp or sport),
+                                          sport.name))
+        extra = attrs.get("extra_time_enabled", getattr(inst, "extra_time_enabled", None))
+        if extra and attrs.get("extra_time_period_length_seconds",
+                               getattr(inst, "extra_time_period_length_seconds", None)) is None:
+            source = comp or sport
+            if source.extra_time_period_length_seconds is None:
+                errors["extra_time_period_length_seconds"] = "Required when extra time is enabled."
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
 
     def create(self, validated_data):
+        reporters = validated_data.pop("reporters", [])
         source = validated_data.get("competition") or validated_data["sport"]
-        # Check the raw request keys: with form data DRF fills a missing
-        # boolean with False, which would hide that it was left out.
-        for field, value in copy_rules(source).items():
-            if field not in self.initial_data:
-                validated_data[field] = value
-        validated_data.update(
-            status_timestamps(None, validated_data.get("status", Match.Status.SCHEDULED))
-        )
-        match = super().create(validated_data)
-        ensure_clock(match.created_by, match)
+        for field in RULE_FIELDS:
+            validated_data.setdefault(field, getattr(source, field))
+        match = Match.objects.create(created_by=self.context["request"].user, **validated_data)
+        self._assign(match, reporters)
         return match
 
     def update(self, instance, validated_data):
-        new_status = validated_data.get("status", instance.status)
-        if new_status != instance.status:
-            validated_data.update(status_timestamps(instance, new_status))
+        reporters = validated_data.pop("reporters", None)
         match = super().update(instance, validated_data)
-        ensure_clock(self.context["request"].user, match)
+        if reporters is not None:
+            match.reporters.exclude(user__in=reporters).delete()
+            self._assign(match, reporters)
         return match
+
+    def _assign(self, match, reporters):
+        user = self.context["request"].user
+        for r in reporters:
+            match.reporters.get_or_create(user=r, defaults={"assigned_by": user})
+
+
+class StatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=Match.Status.choices)
+    scheduled_at = serializers.DateTimeField(required=False)
+
+
+class PeriodScoreWriteSerializer(serializers.Serializer):
+    home = serializers.IntegerField(min_value=0)
+    away = serializers.IntegerField(min_value=0)
+
+
+class ScoreSerializer(serializers.Serializer):
+    """Typed-in score. Set-based sports send the sets won, or each set's points in
+    period_scores (in order) and the sets won are worked out from them."""
+
+    home_score = serializers.IntegerField(min_value=0, required=False)
+    away_score = serializers.IntegerField(min_value=0, required=False)
+    period_scores = PeriodScoreWriteSerializer(many=True, required=False)
+    home_shootout_score = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    away_shootout_score = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    finish = serializers.BooleanField(default=False)
+
+
+class MatchFormatSerializer(serializers.Serializer):
+    """Sets to play / set targets (set-based sports) or periods and their length."""
+
+    period_count = serializers.IntegerField(min_value=1, max_value=9, required=False)
+    period_length_seconds = serializers.IntegerField(min_value=1, required=False)
+    set_points_target = serializers.IntegerField(min_value=1, max_value=99, required=False)
+    deciding_set_points_target = serializers.IntegerField(min_value=1, max_value=99, required=False,
+                                                          allow_null=True)
+    set_win_margin = serializers.IntegerField(min_value=1, max_value=10, required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Give at least one field to change.")
+        return attrs
+
+
+class ClockActionSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["start", "pause", "set", "added_time", "next_period"])
+    seconds = serializers.IntegerField(min_value=0, required=False)
+
+
+class LineupEntryWriteSerializer(serializers.Serializer):
+    player = serializers.PrimaryKeyRelatedField(queryset=Player.objects.all())
+    position = serializers.PrimaryKeyRelatedField(queryset=Position.objects.all(), required=False)
+    jersey_number = serializers.IntegerField(min_value=0, max_value=99, required=False, allow_null=True)
+    is_starter = serializers.BooleanField()
+
+
+class LineupWriteSerializer(serializers.Serializer):
+    team = serializers.PrimaryKeyRelatedField(queryset=Team.objects.all())
+    entries = LineupEntryWriteSerializer(many=True)
+
+
+class EventWriteSerializer(serializers.Serializer):
+    event_type = serializers.PrimaryKeyRelatedField(queryset=EventType.objects.all())
+    team = serializers.PrimaryKeyRelatedField(queryset=Team.objects.all())
+    player = serializers.PrimaryKeyRelatedField(queryset=Player.objects.all(), required=False, allow_null=True)
+    related_player = serializers.PrimaryKeyRelatedField(
+        queryset=Player.objects.all(), required=False, allow_null=True)
+    period = serializers.IntegerField(min_value=1, required=False)
+    clock_seconds = serializers.IntegerField(min_value=0, required=False)
+
+
+class ReporterAssignSerializer(serializers.Serializer):
+    user = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(role=User.Role.REPORTER, is_active=True))

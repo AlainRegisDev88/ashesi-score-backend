@@ -1,12 +1,11 @@
 from rest_framework import viewsets
 
-from .permissions import IsSuperAdmin
-
 from .models import AuditLog
+from .permissions import IsSuperAdmin
 from .serializers import AuditLogSerializer
 
 
-class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):  # append-only: read via API
+class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = AuditLog.objects.select_related("user")
     serializer_class = AuditLogSerializer
     permission_classes = [IsSuperAdmin]

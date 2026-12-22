@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
 from django.db.models import ProtectedError
 from rest_framework import status
@@ -6,21 +7,20 @@ from rest_framework.views import exception_handler
 
 
 def api_exception_handler(exc, context):
+    """Turn database-level rule violations into 400/409 responses instead of 500s.
+
+    ProtectedError subclasses IntegrityError, so it must be checked first.
     """
-    DRF's handler, plus: a database constraint violation (e.g. a duplicate
-    jersey number or overlapping squad stints) becomes a 400 instead of a 500.
-    """
-    response = exception_handler(exc, context)
-    if response is None and isinstance(exc, ProtectedError):
+    if isinstance(exc, ProtectedError):
         return Response(
-            {"detail": "This record is used elsewhere and cannot be deleted. "
-                       "Deactivate, close or cancel it instead."},
-            status=status.HTTP_409_CONFLICT,
-        )
-    if response is None and isinstance(exc, IntegrityError):
-        constraint = getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None)
-        detail = "This change conflicts with existing data."
-        if constraint:
-            detail = f"{detail} (constraint: {constraint})"
-        return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
-    return response
+            {"detail": "This record has history and can't be deleted. "
+                       "Deactivate, end or cancel it instead."},
+            status=status.HTTP_409_CONFLICT)
+    if isinstance(exc, IntegrityError):
+        message = str(exc).split("\n")[0]
+        return Response({"detail": "This change breaks a data rule.", "db_error": message},
+                        status=status.HTTP_400_BAD_REQUEST)
+    if isinstance(exc, DjangoValidationError):
+        detail = exc.message_dict if hasattr(exc, "error_dict") else {"detail": exc.messages}
+        return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+    return exception_handler(exc, context)

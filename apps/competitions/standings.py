@@ -1,148 +1,163 @@
-"""
-League tables, derived from FINISHED matches (Data Model v2 section 6,
-v3.0 Addendum 12.4). Nothing here is stored, so it can never go stale.
+"""League / group tables (Data Model v2.0 section 6, v3.0 12.4). Computed, never stored."""
 
-- A win earns the competition's points_for_win, a draw points_for_draw
-  (0 when the sport has no draws).
-- A shootout decides the winner of a level match, but the score stays as played.
-- Ties are broken by the competition's RankingRule rows in priority order.
-  Head-to-head criteria are computed among the tied teams only.
-"""
+from matches.models import Match
+from matches.sets import went_to_deciding_set
 
-from dataclasses import dataclass, field
+from .models import CompetitionStage, RankingRule
 
-from .models import RankingRule
-
-DEFAULT_RULES = [
-    RankingRule.Criterion.POINTS,
-    RankingRule.Criterion.SCORE_DIFFERENCE,
-    RankingRule.Criterion.SCORE_FOR,
-]
-
-
-@dataclass
-class Row:
-    team: object
-    played: int = 0
-    won: int = 0
-    drawn: int = 0
-    lost: int = 0
-    score_for: int = 0
-    score_against: int = 0
-    points: int = 0
-    form: list = field(default_factory=list)  # last results, oldest first: W/D/L
-
-    @property
-    def score_difference(self):
-        return self.score_for - self.score_against
-
-
-def match_outcome(match):
-    """'HOME', 'AWAY' or 'DRAW' for a finished match."""
-    if match.home_score != match.away_score:
-        return "HOME" if match.home_score > match.away_score else "AWAY"
-    if match.home_shootout_score is not None and match.home_shootout_score != match.away_shootout_score:
-        return "HOME" if match.home_shootout_score > match.away_shootout_score else "AWAY"
-    return "DRAW"
-
-
-def build_rows(teams, matches, points_for_win, points_for_draw):
-    rows = {team.pk: Row(team=team) for team in teams}
-    for match in matches:
-        home, away = rows.get(match.home_team_id), rows.get(match.away_team_id)
-        if home is None or away is None:
-            continue
-        outcome = match_outcome(match)
-        for row, scored, conceded, side in (
-            (home, match.home_score, match.away_score, "HOME"),
-            (away, match.away_score, match.home_score, "AWAY"),
-        ):
-            row.played += 1
-            row.score_for += scored
-            row.score_against += conceded
-            if outcome == "DRAW":
-                row.drawn += 1
-                row.points += points_for_draw or 0
-                row.form.append("D")
-            elif outcome == side:
-                row.won += 1
-                row.points += points_for_win
-                row.form.append("W")
-            else:
-                row.lost += 1
-                row.form.append("L")
-    for row in rows.values():
-        row.form = row.form[-5:]
-    return rows
-
-
-HEAD_TO_HEAD = {
-    RankingRule.Criterion.HEAD_TO_HEAD_POINTS: "points",
-    RankingRule.Criterion.HEAD_TO_HEAD_SCORE_DIFFERENCE: "score_difference",
-    RankingRule.Criterion.HEAD_TO_HEAD_SCORE_FOR: "score_for",
+HIGHER_IS_BETTER = {
+    "POINTS": ("points", 1), "WINS": ("won", 1),
+    "SCORE_DIFFERENCE": ("score_difference", 1), "SCORE_FOR": ("score_for", 1),
+    "SCORE_AGAINST": ("score_against", -1),
+    "HEAD_TO_HEAD_POINTS": ("points", 1),
+    "HEAD_TO_HEAD_SCORE_DIFFERENCE": ("score_difference", 1),
+    "HEAD_TO_HEAD_SCORE_FOR": ("score_for", 1),
+    "SET_RATIO": ("_set_ratio", 1),
+    "SET_POINTS_RATIO": ("_set_points_ratio", 1),
 }
 
 
-def criterion_values(criterion, rows, matches, points_for_win, points_for_draw):
-    """{team_id: value} for the given rows. Higher is better (score against is negated)."""
-    C = RankingRule.Criterion
-    if criterion in HEAD_TO_HEAD:
-        # A mini-table of the matches between the tied teams only.
-        tied_ids = {r.team.pk for r in rows}
-        h2h = [m for m in matches if m.home_team_id in tied_ids and m.away_team_id in tied_ids]
-        mini = build_rows([r.team for r in rows], h2h, points_for_win, points_for_draw)
-        attr = HEAD_TO_HEAD[criterion]
-        return {team_id: getattr(row, attr) for team_id, row in mini.items()}
-    getters = {
-        C.POINTS: lambda r: r.points,
-        C.WINS: lambda r: r.won,
-        C.SCORE_DIFFERENCE: lambda r: r.score_difference,
-        C.SCORE_FOR: lambda r: r.score_for,
-        C.SCORE_AGAINST: lambda r: -r.score_against,
-    }
-    if criterion not in getters:
-        raise ValueError(f"Unknown ranking criterion: {criterion}")
-    return {r.team.pk: getters[criterion](r) for r in rows}
+class Points:
+    """Table points for a result. Set-based sports can give less for a deciding-set result."""
+
+    def __init__(self, competition):
+        self.win = competition.points_for_win
+        self.draw = competition.points_for_draw or 0
+        self.uses_sets = competition.sport.uses_sets
+        self.narrow_win = competition.points_for_narrow_win
+        self.narrow_loss = competition.points_for_narrow_loss
+
+    def for_result(self, match, won):
+        narrow = self.uses_sets and went_to_deciding_set(match)
+        if won:
+            return self.narrow_win if narrow and self.narrow_win is not None else self.win
+        return self.narrow_loss if narrow and self.narrow_loss is not None else 0
 
 
-def rank(rows, criteria, matches, points_for_win, points_for_draw):
-    """Sort by the first criterion, then break each tied group with the rest."""
-    if not criteria or len(rows) <= 1:
-        return sorted(rows, key=lambda r: r.team.name)
+def _ratio(won, lost):
+    """won / lost; a team that has lost nothing ranks above every finite ratio."""
+    if lost == 0:
+        return float("inf") if won else 0.0
+    return won / lost
+
+
+def _blank(uses_sets):
+    row = {"played": 0, "won": 0, "drawn": 0, "lost": 0, "score_for": 0,
+           "score_against": 0, "score_difference": 0, "points": 0, "form": []}
+    if uses_sets:
+        row.update({"set_points_for": 0, "set_points_against": 0})
+    return row
+
+
+def _tabulate(team_ids, matches, pts):
+    rows = {tid: _blank(pts.uses_sets) for tid in team_ids}
+    for m in matches:
+        if m.home_team_id not in rows or m.away_team_id not in rows:
+            continue
+        winner = m.winner_id
+        for tid, gf, ga in ((m.home_team_id, m.home_score, m.away_score),
+                            (m.away_team_id, m.away_score, m.home_score)):
+            r = rows[tid]
+            r["played"] += 1
+            r["score_for"] += gf
+            r["score_against"] += ga
+            if pts.uses_sets:
+                home = tid == m.home_team_id
+                for p in m.period_scores.all():
+                    r["set_points_for"] += p.home_points if home else p.away_points
+                    r["set_points_against"] += p.away_points if home else p.home_points
+            if winner is None:
+                r["drawn"] += 1
+                r["points"] += pts.draw
+                r["form"].append("D")
+            elif winner == tid:
+                r["won"] += 1
+                r["points"] += pts.for_result(m, True)
+                r["form"].append("W")
+            else:
+                r["lost"] += 1
+                r["points"] += pts.for_result(m, False)
+                r["form"].append("L")
+    for r in rows.values():
+        r["score_difference"] = r["score_for"] - r["score_against"]
+        if pts.uses_sets:
+            r["_set_ratio"] = _ratio(r["score_for"], r["score_against"])
+            r["_set_points_ratio"] = _ratio(r["set_points_for"], r["set_points_against"])
+    return rows
+
+
+def _rank(team_ids, criteria, rows, matches, pts):
+    """Sort by criteria in order; head-to-head criteria use a mini-table of the tied teams."""
+    if len(team_ids) <= 1 or not criteria:
+        return sorted(team_ids)
     criterion, rest = criteria[0], criteria[1:]
-    values = criterion_values(criterion, rows, matches, points_for_win, points_for_draw)
-    ordered = sorted(rows, key=lambda r: -values[r.team.pk])
-    result, group = [], []
-    for row in ordered:
-        if group and values[row.team.pk] != values[group[0].team.pk]:
-            result.extend(rank(group, rest, matches, points_for_win, points_for_draw))
-            group = []
-        group.append(row)
-    result.extend(rank(group, rest, matches, points_for_win, points_for_draw))
-    return result
+    field, sign = HIGHER_IS_BETTER[criterion]
+    if field.startswith("_set") and not pts.uses_sets:
+        return _rank(team_ids, rest, rows, matches, pts)  # ratio rules only apply to set sports
+    if criterion.startswith("HEAD_TO_HEAD"):
+        mini = _tabulate(team_ids, matches, pts)
+        value = {tid: mini[tid][field] for tid in team_ids}
+    else:
+        value = {tid: rows[tid][field] for tid in team_ids}
+    buckets = {}
+    for tid in team_ids:
+        buckets.setdefault(value[tid], []).append(tid)
+    ordered = []
+    for key in sorted(buckets, key=lambda v: -sign * v):
+        ordered.extend(_rank(buckets[key], rest, rows, matches, pts))
+    return ordered
 
 
-def standings(competition, teams, matches):
-    """Ranked table rows as dicts. matches must be FINISHED matches of the table."""
-    matches = list(matches)
-    rows = build_rows(teams, matches, competition.points_for_win, competition.points_for_draw)
-    criteria = [rule.criterion for rule in competition.ranking_rules.all()] or DEFAULT_RULES
-    ranked = rank(list(rows.values()), criteria, matches, competition.points_for_win, competition.points_for_draw)
-    return [
-        {
-            "position": position,
-            "team": row.team.pk,
-            "team_name": row.team.name,
-            "team_slug": row.team.slug,
-            "played": row.played,
-            "won": row.won,
-            "drawn": row.drawn,
-            "lost": row.lost,
-            "score_for": row.score_for,
-            "score_against": row.score_against,
-            "score_difference": row.score_difference,
-            "points": row.points,
-            "form": row.form,
-        }
-        for position, row in enumerate(ranked, start=1)
-    ]
+def ranking_criteria(competition):
+    rules = list(competition.ranking_rules.order_by("priority").values_list("criterion", flat=True))
+    if not rules:
+        rules = list(RankingRule.objects.filter(sport_id=competition.sport_id)
+                     .order_by("priority").values_list("criterion", flat=True))
+    return rules or ["POINTS"]
+
+
+def build_table(competition, teams, matches):
+    matches = [m for m in matches if m.status == Match.Status.FINISHED]
+    matches.sort(key=lambda m: m.scheduled_at)
+    pts = Points(competition)
+    team_ids = [t.id for t in teams]
+    rows = _tabulate(team_ids, matches, pts)
+    criteria = ranking_criteria(competition)
+    order = _rank(team_ids, criteria, rows, matches, pts)
+    by_id = {t.id: t for t in teams}
+    table = []
+    for position, tid in enumerate(order, start=1):
+        r = rows[tid]
+        r["form"] = r["form"][-5:]
+        if pts.uses_sets:
+            # JSON has no infinity: a team with nothing lost shows null ("max").
+            for key in ("set_ratio", "set_points_ratio"):
+                value = r.pop("_" + key)
+                r[key] = None if value == float("inf") else round(value, 3)
+        t = by_id[tid]
+        table.append({"position": position,
+                      "team": {"id": t.id, "name": t.name, "short_name": t.short_name,
+                               "slug": t.slug, "logo": t.logo}, **r})
+    return {"criteria": criteria, "unit": "sets" if pts.uses_sets else "points", "rows": table}
+
+
+def competition_standings(competition):
+    """One table per group of every GROUP stage; or one table for a plain league."""
+    matches = list(competition.matches.filter(status=Match.Status.FINISHED)
+                   .prefetch_related("period_scores"))
+    group_stages = competition.stages.filter(stage_type=CompetitionStage.StageType.GROUP)
+    tables = []
+    if group_stages.exists():
+        for stage in group_stages.prefetch_related("groups__group_teams__team"):
+            for group in stage.groups.all():
+                teams = [gt.team for gt in group.group_teams.all()]
+                group_matches = [m for m in matches if m.group_id == group.id]
+                tables.append({"stage": {"id": stage.id, "name": stage.name},
+                               "group": {"id": group.id, "name": group.name},
+                               **build_table(competition, teams, group_matches)})
+    elif competition.competition_type == competition.CompetitionType.LEAGUE:
+        teams = [ct.team for ct in competition.competition_teams.select_related("team")]
+        league_matches = [m for m in matches if m.stage_id is None]
+        tables.append({"stage": None, "group": None,
+                       **build_table(competition, teams, league_matches)})
+    return {"competition": competition.id, "tables": tables}

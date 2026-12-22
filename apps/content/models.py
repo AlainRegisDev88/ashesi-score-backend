@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 from core.models import TimeStampedModel
 
@@ -9,13 +10,10 @@ class NewsArticle(TimeStampedModel):
         DRAFT = "DRAFT", "Draft"
         PUBLISHED = "PUBLISHED", "Published"
 
-    # NULL = general news (Super Admin only).
     sport = models.ForeignKey(
         "sports.Sport", on_delete=models.PROTECT, null=True, blank=True, related_name="news"
-    )
-    author = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="articles"
-    )
+    )  # NULL = general news (Super Admin only)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="articles")
     title = models.CharField(max_length=200)
     slug = models.SlugField(max_length=220, unique=True)
     body = models.TextField()
@@ -27,8 +25,8 @@ class NewsArticle(TimeStampedModel):
         ordering = ["-published_at", "-created_at"]
         constraints = [
             models.CheckConstraint(
-                condition=~models.Q(status="PUBLISHED") | models.Q(published_at__isnull=False),
-                name="news_published_at_required",
+                condition=~Q(status="PUBLISHED") | Q(published_at__isnull=False),
+                name="news_published_has_date",
             )
         ]
 
@@ -57,26 +55,25 @@ class Award(TimeStampedModel):
         "teams.Team", on_delete=models.PROTECT, null=True, blank=True, related_name="awards"
     )
     description = models.TextField(null=True, blank=True)
-    awarded_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="awards_given"
-    )
+    awarded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
 
     class Meta:
         ordering = ["-created_at"]
         constraints = [
-            # Exactly one of competition/match, matching award_type.
             models.CheckConstraint(
-                condition=models.Q(
-                    award_type="COMPETITION", competition__isnull=False, match__isnull=True
-                )
-                | models.Q(award_type="MATCH", match__isnull=False, competition__isnull=True),
+                condition=(Q(award_type="COMPETITION", competition__isnull=False, match__isnull=True)
+                           | Q(award_type="MATCH", match__isnull=False, competition__isnull=True)),
                 name="award_target_matches_type",
             ),
             models.CheckConstraint(
-                condition=models.Q(player__isnull=False) | models.Q(team__isnull=False),
-                name="award_player_or_team",
+                condition=Q(player__isnull=False) | Q(team__isnull=False),
+                name="award_has_recipient",
             ),
         ]
+
+    @property
+    def sport_id(self):
+        return self.competition.sport_id if self.competition_id else self.match.sport_id
 
     def __str__(self):
         return self.title

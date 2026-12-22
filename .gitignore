@@ -1,28 +1,20 @@
 # Python
 __pycache__/
 *.py[cod]
-*.egg-info/
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Local config and data
-.env
-db.sqlite3
-*.sqlite3
-media/
-staticfiles/
-
-# Tooling
 .pytest_cache/
 .ruff_cache/
-.coverage
-htmlcov/
+.venv/
+venv/
+
+# Django
+*.sqlite3
+/media/
+/staticfiles/
+
+# Environment
+.env
 
 # Editors / OS
 .vscode/
 .idea/
 .DS_Store
-Thumbs.db

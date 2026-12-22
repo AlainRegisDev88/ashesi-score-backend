@@ -1,97 +1,107 @@
 """
-Role rules from the SRD (section 3, FR13) and Data Model v2 section 8, as
-amended by the v3.0 Addendum (12.1):
+Role rules from the SRD (section 3), Data Model v2.0 (section 8) and the
+v3.0 Addendum (12.1):
 
-- Public: read-only, no login.
-- Super Admin: everything, including sports, teams, players, managers,
-  squads, venues, users, ranking-rule templates and all-sport news, and the
-  only role that may edit a FINISHED match.
-- Admin (one sport): competitions and matches of their sport, reporter
-  assignment, plus every Reporter power for any match of that sport.
-- Reporter (one sport): events, lineups, the clock and match status, only on
-  matches they are assigned to; news and awards for their sport.
+* Super Admin: everything, across all sports.
+* Admin (one sport): competitions and matches of their sport, plus every
+  Reporter power for any match of that sport.
+* Reporter (one sport): live data entry only on matches they are assigned to.
+* A FINISHED match can only be changed by a Super Admin.
 """
 
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission
-
-SUPER_ADMIN = "SUPER_ADMIN"
-ADMIN = "ADMIN"
-REPORTER = "REPORTER"
-
-
-def _active(user):
-    return bool(user and user.is_authenticated and user.is_active)
 
 
 def is_super_admin(user):
-    return _active(user) and user.role == SUPER_ADMIN
+    return bool(user and user.is_authenticated and user.is_active and user.role == "SUPER_ADMIN")
 
 
-def is_staff_member(user):
-    return _active(user) and user.role in (SUPER_ADMIN, ADMIN, REPORTER)
-
-
-def _sport_id(sport):
-    return getattr(sport, "pk", sport)
-
-
-def is_sport_admin(user, sport):
-    """Super Admin, or the Admin of this sport."""
+def is_admin_of(user, sport_id):
     if is_super_admin(user):
         return True
-    return _active(user) and user.role == ADMIN and user.sport_id == _sport_id(sport)
+    return bool(
+        user and user.is_authenticated and user.is_active
+        and user.role == "ADMIN" and user.sport_id == sport_id
+    )
 
 
-def is_sport_member(user, sport):
-    """Super Admin, or an Admin/Reporter of this sport (news and awards)."""
+def is_staff_of(user, sport_id):
+    """Admin or Reporter of this sport, or Super Admin."""
     if is_super_admin(user):
         return True
-    return (
-        _active(user)
-        and user.role in (ADMIN, REPORTER)
-        and user.sport_id == _sport_id(sport)
+    return bool(
+        user and user.is_authenticated and user.is_active
+        and user.role in ("ADMIN", "REPORTER") and user.sport_id == sport_id
     )
 
 
 def can_report_match(user, match):
-    """Super Admin, the sport's Admin, or a Reporter assigned to the match."""
-    if is_sport_admin(user, match.sport_id):
+    """Live data entry (clock, events, lineups, score) on this match."""
+    if is_super_admin(user):
         return True
-    return (
-        _active(user)
-        and user.role == REPORTER
-        and user.sport_id == match.sport_id
+    if match.status == "FINISHED":
+        return False
+    if is_admin_of(user, match.sport_id):
+        return True
+    return bool(
+        user and user.is_authenticated and user.is_active
+        and user.role == "REPORTER" and user.sport_id == match.sport_id
         and match.reporters.filter(user=user).exists()
     )
 
 
-def require(condition, message):
-    if not condition:
-        raise PermissionDenied(message)
-
-
 class IsSuperAdmin(BasePermission):
-    message = "Only a Super Admin can do this."
-
     def has_permission(self, request, view):
         return is_super_admin(request.user)
 
 
 class ReadOnlyOrSuperAdmin(BasePermission):
-    message = "Only a Super Admin can change this."
+    """Public read; writes only by Super Admin (sports, teams, players, venues...)."""
 
     def has_permission(self, request, view):
         return request.method in SAFE_METHODS or is_super_admin(request.user)
 
 
-class ReadOnlyOrStaff(BasePermission):
-    """
-    Anyone may read; any staff member may attempt a write. The viewset then
-    checks the sport/match scope of the specific record (see ScopedWriteMixin).
-    """
+class ReadOnlyOrSportStaff(BasePermission):
+    """Public read; writes need a logged-in Admin/Reporter/Super Admin.
 
-    message = "Log in with a staff account to change data."
+    Fine-grained scope checks (which sport, which object) happen in the view
+    or serializer, because they depend on the submitted data.
+    """
 
     def has_permission(self, request, view):
-        return request.method in SAFE_METHODS or is_staff_member(request.user)
+        if request.method in SAFE_METHODS:
+            return True
+        user = request.user
+        return bool(user and user.is_authenticated and user.is_active
+                    and user.role in ("SUPER_ADMIN", "ADMIN", "REPORTER"))
+
+
+class SportScopedWriteMixin:
+    """Admins write only inside their sport; Super Admin writes anywhere.
+
+    Subclasses implement sport_id_for(validated_data, instance) returning the
+    sport the object belongs to (after the change).
+    """
+
+    def sport_id_for(self, data, instance=None):
+        raise NotImplementedError
+
+    def check_sport_scope(self, sport_id):
+        from rest_framework.exceptions import PermissionDenied
+
+        if not is_admin_of(self.request.user, sport_id):
+            raise PermissionDenied("You can only manage records of your own sport.")
+
+    def perform_create(self, serializer):
+        self.check_sport_scope(self.sport_id_for(serializer.validated_data))
+        super().perform_create(serializer)
+
+    def perform_update(self, serializer):
+        self.check_sport_scope(self.sport_id_for({}, serializer.instance))
+        self.check_sport_scope(self.sport_id_for(serializer.validated_data, serializer.instance))
+        super().perform_update(serializer)
+
+    def perform_destroy(self, instance):
+        self.check_sport_scope(self.sport_id_for({}, instance))
+        super().perform_destroy(instance)
