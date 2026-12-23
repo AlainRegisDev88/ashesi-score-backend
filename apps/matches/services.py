@@ -5,9 +5,11 @@ row locks on the match (and clock), so two reporters can't race each other.
 """
 
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from competitions.models import KnockoutTie
 from core.audit import log_action, snapshot
 from core.models import AuditLog
 from core.permissions import can_report_match, is_admin_of, is_super_admin
@@ -113,7 +115,9 @@ def clock_state(match, clock, now=None):
 
 
 def lock_match(match_id):
-    return Match.objects.select_for_update().select_related("sport").get(pk=match_id)
+    # of=("self",): lock this match only, not its sport row (which every match shares).
+    return get_object_or_404(
+        Match.objects.select_for_update(of=("self",)).select_related("sport"), pk=match_id)
 
 
 def require_reporter(user, match):
@@ -285,6 +289,7 @@ def set_score(user, match_id, data):
         if hs is not None and not match.shootout_enabled:
             raise ValidationError("Shootouts are not enabled for this match.")
         before = snapshot(match)
+        winner_before = tie_winner(match)
         match.home_score, match.away_score, rows = _typed_periods(match, data)
         match.home_shootout_score, match.away_shootout_score = hs, aws
         if data.get("finish") and match.status != Status.FINISHED:
@@ -301,8 +306,7 @@ def set_score(user, match_id, data):
             save_period_scores(match, rows)
         log_action(user, AuditLog.Action.UPDATE, match, before,
                    {**snapshot(match), **({"period_scores": [list(r[:3]) for r in rows]} if rows else {})})
-        if match.status == Status.FINISHED:
-            update_knockout_tie(match)
+        sync_knockout_tie(user, match, winner_before)
     return match
 
 
@@ -311,7 +315,9 @@ def set_score(user, match_id, data):
 TRANSITIONS = {
     Status.SCHEDULED: {Status.LIVE, Status.POSTPONED, Status.CANCELLED},
     Status.POSTPONED: {Status.SCHEDULED, Status.CANCELLED},
-    Status.LIVE: {Status.FINISHED},
+    # Abandoned (weather, injury...): POSTPONED keeps the events, score and clock, so the match
+    # carries on from there once it's rescheduled; CANCELLED ends it with no result.
+    Status.LIVE: {Status.FINISHED, Status.POSTPONED, Status.CANCELLED},
     Status.FINISHED: set(),
     Status.CANCELLED: set(),
 }
@@ -332,61 +338,93 @@ def change_status(user, match_id, new_status, scheduled_at=None):
         before = snapshot(match)
         now = timezone.now()
         if new_status == Status.LIVE:
-            match.started_at = now
+            match.started_at = match.started_at or now  # keep it when an abandoned match resumes
             if match.coverage_tier == CoverageTier.FULL_LIVE:
                 MatchClock.objects.get_or_create(match=match, defaults={"updated_by": user})
         elif new_status == Status.FINISHED:
             require_sets_decided(match)
             match.finished_at = now
+        elif new_status == Status.SCHEDULED and scheduled_at:
+            match.scheduled_at = scheduled_at
+        if match.status == Status.LIVE:
             clock = MatchClock.objects.select_for_update().filter(match=match).first()
             if clock and clock.is_running:
                 _pause(clock, user, now)
-        elif new_status == Status.SCHEDULED and scheduled_at:
-            match.scheduled_at = scheduled_at
         match.status = new_status
         match.save()
         if new_status == Status.FINISHED and match.coverage_tier == CoverageTier.FULL_LIVE \
                 and not match.sport.uses_sets:
             recalculate_score(match)  # mark every period complete
         log_action(user, AuditLog.Action.UPDATE, match, before, snapshot(match))
-        if new_status == Status.FINISHED:
-            update_knockout_tie(match)
+        sync_knockout_tie(user, match, None)
     return match
 
 
-def update_knockout_tie(match):
-    """Set a tie's winner once it's decided and push them into the next round (v3.0 12.2)."""
+def tie_winner(match):
+    """Id of the team that wins this match's knockout tie, or None while it isn't decided."""
     tie = match.knockout_tie
     if tie is None or tie.home_team_id is None or tie.away_team_id is None:
-        return
-    legs = list(tie.matches.all())
-    if any(m.status != Status.FINISHED for m in legs):
-        return
-    if match.stage.two_legged and len(legs) < 2:
-        return
+        return None
+    legs = list(tie.matches.exclude(status=Status.CANCELLED))
+    if not legs or any(m.status != Status.FINISHED for m in legs):
+        return None
+    if not match.stage.two_legged:
+        return legs[0].winner_id  # higher score, then shootout
+    if len(legs) < 2:
+        return None
     totals = {tie.home_team_id: 0, tie.away_team_id: 0}
     for m in legs:
         totals[m.home_team_id] = totals.get(m.home_team_id, 0) + m.home_score
         totals[m.away_team_id] = totals.get(m.away_team_id, 0) + m.away_score
-    if not match.stage.two_legged:
-        winner = legs[0].winner_id  # higher score, then shootout
-    elif totals[tie.home_team_id] != totals[tie.away_team_id]:
-        winner = max(totals, key=totals.get)
-    else:
-        # Level on aggregate: the second leg's shootout decides (v3.0 12.2).
-        leg2 = max(legs, key=lambda m: (m.leg_number or 0, m.scheduled_at))
-        hs, aws = leg2.home_shootout_score, leg2.away_shootout_score
-        winner = None
-        if hs is not None and hs != aws:
-            winner = leg2.home_team_id if hs > aws else leg2.away_team_id
-    if winner is None:
+    if totals[tie.home_team_id] != totals[tie.away_team_id]:
+        return max(totals, key=totals.get)
+    # Level on aggregate: the second leg's shootout decides (v3.0 12.2).
+    leg2 = max(legs, key=lambda m: (m.leg_number or 0, m.scheduled_at))
+    hs, aws = leg2.home_shootout_score, leg2.away_shootout_score
+    if hs is None or hs == aws:
+        return None
+    return leg2.home_team_id if hs > aws else leg2.away_team_id
+
+
+def sync_knockout_tie(user, match, winner_before):
+    """After a match finishes or its result is corrected, bring the bracket in line (v3.0 12.2).
+
+    Records the tie's winner and puts them in the next round. When a correction changes the
+    winner, the next round follows, including fixtures already scheduled with the wrong team.
+    A next round that has already kicked off is left alone. Nothing happens when the result
+    didn't change, so a winner an Admin set by hand (a walkover) is kept.
+    Caller must hold the match lock.
+    """
+    if match.knockout_tie_id is None:
+        return
+    # Lock the tie before reading its legs: two legs can finish at the same moment.
+    tie = KnockoutTie.objects.select_for_update().get(pk=match.knockout_tie_id)
+    winner = tie_winner(match)
+    if winner == winner_before:
         return
     tie.winner_team_id = winner
     tie.save(update_fields=["winner_team"])
-    nxt = tie.advances_to_tie
-    if nxt:
-        setattr(nxt, "home_team_id" if tie.advances_to_slot == "HOME" else "away_team_id", winner)
-        nxt.save()
+    if tie.advances_to_tie_id is None:
+        return
+    fixtures = list(Match.objects.select_for_update(of=("self",))
+                    .filter(knockout_tie_id=tie.advances_to_tie_id).order_by("pk"))
+    if any(m.started_at or m.status in (Status.LIVE, Status.FINISHED) for m in fixtures):
+        return
+    slot = "home_team" if tie.advances_to_slot == "HOME" else "away_team"
+    # Only this side: the other semi-final may be filling the other one right now.
+    KnockoutTie.objects.filter(pk=tie.advances_to_tie_id).update(**{f"{slot}_id": winner})
+    if winner is None:
+        return
+    loser = tie.away_team_id if winner == tie.home_team_id else tie.home_team_id
+    for fixture in fixtures:
+        if fixture.status == Status.CANCELLED or loser not in (fixture.home_team_id, fixture.away_team_id):
+            continue
+        before = snapshot(fixture)
+        side = "home_team_id" if fixture.home_team_id == loser else "away_team_id"
+        setattr(fixture, side, winner)
+        fixture.save(update_fields=[side.removesuffix("_id"), "updated_at"])
+        fixture.lineup_entries.filter(team_id=loser).delete()
+        log_action(user, AuditLog.Action.UPDATE, fixture, before, snapshot(fixture))
 
 
 # ---------------------------------------------------------------- match format
@@ -407,7 +445,7 @@ def change_format(user, match_id, data):
         match = lock_match(match_id)
         if not (is_admin_of(user, match.sport_id) or can_report_match(user, match)):
             raise PermissionDenied("Only the sport's Admin or an assigned Reporter can do that.")
-        if match.status not in (Status.SCHEDULED, Status.POSTPONED):
+        if match.status not in (Status.SCHEDULED, Status.POSTPONED) or match.started_at:
             raise ValidationError("The format can only be changed before the match starts.")
         errors = set_rule_errors(match.sport.uses_sets, effective(data, match), match.sport.name)
         if errors:
@@ -729,11 +767,13 @@ def create_event(user, match_id, data):
             if period < 1 or (limit is not None and period > limit):
                 raise ValidationError({"period": "Period is outside this match's rules."})
 
+        winner_before = tie_winner(match)
         event = MatchEvent.objects.create(
             match=match, event_type=et, team=team, player=player, related_player=related,
             period=period, clock_seconds=clock_seconds, created_by=user)
         log_action(user, AuditLog.Action.CREATE, event, after=snapshot(event))
         recalculate_score(match)
+        sync_knockout_tie(user, match, winner_before)
     return event
 
 
@@ -741,14 +781,16 @@ def void_event(user, match_id, event_id):
     with transaction.atomic():
         match = lock_match(match_id)
         require_reporter(user, match)
-        event = MatchEvent.objects.select_for_update().get(pk=event_id, match=match)
+        event = get_object_or_404(MatchEvent.objects.select_for_update(), pk=event_id, match=match)
         if event.is_voided:
             raise ValidationError("Event is already voided.")
         before = snapshot(event)
+        winner_before = tie_winner(match)
         event.is_voided = True
         event.voided_by = user
         event.voided_at = timezone.now()
         event.save()
         log_action(user, AuditLog.Action.VOID, event, before, snapshot(event))
         recalculate_score(match)
+        sync_knockout_tie(user, match, winner_before)
     return event

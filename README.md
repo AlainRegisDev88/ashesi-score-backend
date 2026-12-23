@@ -101,10 +101,10 @@ Wherever `?sport=` is accepted it takes an id or a slug (`football`).
 ### Auth
 | Method | Path | Notes |
 |---|---|---|
-| POST | `auth/login/` | `{email, password}` → `{access, refresh, user}`; limited to 10 attempts/min per IP |
+| POST | `auth/login/` | `{email, password}` → `{access, refresh, user}`; limited to 10 attempts/min per account and per IP |
 | POST | `auth/refresh/` | `{refresh}` → `{access}` |
 | GET | `auth/me/` | current user |
-| POST | `auth/change-password/` | `{current_password, new_password}` |
+| POST | `auth/change-password/` | `{current_password, new_password}` → `{access, refresh}`; signs out every other device |
 
 ### Reference data (public read, Super Admin write)
 | Path | Notes |
@@ -138,8 +138,8 @@ Wherever `?sport=` is accepted it takes an id or a slug (`football`).
 |---|---|---|---|
 | GET | `matches/` | public | filters: `sport, competition, status (comma list), team, venue, date, date_from, date_to, friendly=true/false, stage, group, knockout_tie, assigned=me`; `ordering=-scheduled_at` |
 | GET | `matches/{id}/` | public | shape depends on `coverage_tier` (below) |
-| POST/PATCH/DELETE | `matches/`, `matches/{id}/` | Admin | rules default from competition/sport; editable until kick-off; `reporters: [user ids]` |
-| POST | `matches/{id}/status/` | Reporter (LIVE, FINISHED) / Admin (POSTPONED, CANCELLED, SCHEDULED) | `{status, scheduled_at?}` |
+| POST/PATCH/DELETE | `matches/`, `matches/{id}/` | Admin | rules default from competition/sport; rules and teams editable until kick-off; `reporters: [user ids]` |
+| POST | `matches/{id}/status/` | Reporter (LIVE, FINISHED) / Admin (POSTPONED, CANCELLED, SCHEDULED) | `{status, scheduled_at?}`. A LIVE match can be stopped: POSTPONED keeps its events, score and clock and carries on from there once it is rescheduled and started again; CANCELLED ends it with no result |
 | GET/POST | `matches/{id}/clock/` | public / Reporter | `{action: start\|pause\|set\|added_time\|next_period, seconds?}` |
 | GET/PUT | `matches/{id}/lineups/` | public / Reporter | `{team, entries: [{player, is_starter, position?, jersey_number?}]}` replaces that team's lineup |
 | GET/POST | `matches/{id}/events/` | public / Reporter | `{event_type, team, player?, related_player?, period?, clock_seconds?}`: time defaults to the live clock; `?include_voided=true` |
@@ -212,6 +212,9 @@ The repo is ready for any platform that runs a Python web process with a Postgre
   `DJANGO_ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (the React app's URL),
   `CSRF_TRUSTED_ORIGINS` (the backend's own https URL, for the admin site), and
   `DATABASE_SSL_REQUIRE=True` if the database needs SSL.
+* Login limits (optional): `LOGIN_ACCOUNT_THROTTLE_RATE` (per email) and `LOGIN_THROTTLE_RATE` (per IP),
+  both `10/min`. Each web worker counts separately. Set `NUM_PROXIES` to the number of proxies in front
+  of the app so the per-IP limit can't be dodged with a made-up `X-Forwarded-For` header.
 * First account: set `DJANGO_SUPERUSER_EMAIL` and `DJANGO_SUPERUSER_PASSWORD` and the build creates
   that Super Admin (once), or run `python manage.py createsuperuser` in a shell.
 * Demo data (optional): `SEED_DEMO=True` plus `SEED_DEMO_PASSWORD` loads it on the first build.
@@ -219,6 +222,10 @@ The repo is ready for any platform that runs a Python web process with a Postgre
 ### Render (one click)
 
 `render.yaml` is a Render Blueprint: a free web service plus a free PostgreSQL database.
+
+**The free database is temporary.** Render makes it inaccessible 30 days after it's created and deletes
+it, with all its data, 14 days later ([docs](https://render.com/docs/free)). Before then, upgrade it to a
+paid plan or move the data to another PostgreSQL host.
 
 1. On <https://dashboard.render.com>: **New → Blueprint**, connect GitHub, pick this repo and the `main` branch.
 2. Fill in the values it asks for (Super Admin email and password; a demo password if you set

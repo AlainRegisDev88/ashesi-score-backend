@@ -241,8 +241,17 @@ class MatchWriteSerializer(serializers.ModelSerializer):
             if "sport" in attrs and attrs["sport"] != inst.sport:
                 errors["sport"] = "A match's sport can't be changed."
             changing_rules = any(f in attrs and attrs[f] != getattr(inst, f) for f in RULE_FIELDS)
-            if changing_rules and inst.status != Match.Status.SCHEDULED and not is_super_admin(user):
+            started = inst.started_at is not None or inst.status == Match.Status.LIVE
+            if changing_rules and not is_super_admin(user) and (
+                    started or inst.status != Match.Status.SCHEDULED):
                 errors["coverage_tier"] = "Rules can only be edited until kick-off."
+            # Events and lineups belong to a team, so the teams are fixed once play starts. A Super
+            # Admin can still correct a match that has a typed-in score and nothing else.
+            if started and (not is_super_admin(user) or inst.events.exists()
+                            or inst.lineup_entries.exists()):
+                for f in ("home_team", "away_team"):
+                    if f in attrs and attrs[f] != getattr(inst, f):
+                        errors[f] = "The teams can't be changed once the match has started."
         if home == away:
             errors["away_team"] = "Home and away teams must differ."
         for f, team in (("home_team", home), ("away_team", away)):
@@ -316,6 +325,8 @@ class MatchWriteSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         reporters = validated_data.pop("reporters", None)
         match = super().update(instance, validated_data)
+        # A lineup entered for a team that was swapped out no longer applies.
+        match.lineup_entries.exclude(team__in=[match.home_team_id, match.away_team_id]).delete()
         if reporters is not None:
             match.reporters.exclude(user__in=reporters).delete()
             self._assign(match, reporters)

@@ -43,7 +43,7 @@ class NewsArticleViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
         if sport == "general":
             qs = qs.filter(sport__isnull=True)
         elif sport:
-            qs = qs.filter(sport_id=sport) if sport.isdigit() else qs.filter(sport__slug=sport)
+            qs = qs.filter(sport_id=sport) if sport.isdecimal() else qs.filter(sport__slug=sport)
         return qs
 
     def check_object_permissions(self, request, obj):
@@ -61,7 +61,7 @@ class AwardViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
         qs = Award.objects.select_related("competition", "match", "player", "team")
         sport = self.request.query_params.get("sport")
         if sport:
-            key = "sport_id" if sport.isdigit() else "sport__slug"
+            key = "sport_id" if sport.isdecimal() else "sport__slug"
             qs = qs.filter(Q(**{f"competition__{key}": sport}) | Q(**{f"match__{key}": sport}))
         return qs
 

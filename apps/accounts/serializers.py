@@ -1,6 +1,9 @@
 from django.contrib.auth import password_validation
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from .models import User
 
@@ -58,6 +61,23 @@ class LoginSerializer(TokenObtainPairSerializer):
         data = super().validate(attrs)
         data["user"] = MeSerializer(self.user).data
         return data
+
+
+class RefreshSerializer(TokenRefreshSerializer):
+    """Refuses a refresh token issued before the password changed, or for a deleted account."""
+
+    def validate(self, attrs):
+        token = self.token_class(attrs["refresh"])
+        user = User.objects.filter(pk=token.payload.get(api_settings.USER_ID_CLAIM)).first()
+        if user is None or (token.payload.get(api_settings.REVOKE_TOKEN_CLAIM)
+                            != get_md5_hash_password(user.password)):
+            raise AuthenticationFailed("Sign in again.", "password_changed")
+        return super().validate(attrs)
+
+
+class TokenPairSerializer(serializers.Serializer):
+    access = serializers.CharField()
+    refresh = serializers.CharField()
 
 
 class ChangePasswordSerializer(serializers.Serializer):

@@ -21,6 +21,7 @@ from competitions.views import (
     StageGroupViewSet,
 )
 from content.views import AwardViewSet, NewsArticleViewSet
+from core.filters import int_param
 from core.images import serve_image, upload_image
 from core.views import AuditLogViewSet
 from matches.dashboard import dashboard
@@ -60,8 +61,8 @@ router.register("audit-logs", AuditLogViewSet, basename="audit-log")
 def top_scorers_view(request):
     """GET /api/v1/top-scorers/?sport=<id>&competition=<id>&limit=20"""
     p = request.query_params
-    return Response(top_scorers(sport_id=p.get("sport"), competition_id=p.get("competition"),
-                                limit=min(int(p.get("limit", 20)), 100)))
+    return Response(top_scorers(sport_id=int_param(p, "sport"), competition_id=int_param(p, "competition"),
+                                limit=int_param(p, "limit", 20, maximum=100)))
 
 
 @extend_schema(responses=OpenApiTypes.OBJECT, tags=["stats"])
@@ -77,11 +78,11 @@ def leaders_view(request):
     key = p.get("sport")
     if not key:
         raise ValidationError({"sport": "Give a sport id or slug."})
-    sport = Sport.objects.filter(**({"id": key} if key.isdigit() else {"slug": key})).first()
+    sport = Sport.objects.filter(**({"id": key} if key.isdecimal() else {"slug": key})).first()
     if sport is None:
         raise ValidationError({"sport": "Unknown sport."})
-    return Response(leaders(sport, competition_id=p.get("competition"), category=p.get("category"),
-                            limit=min(int(p.get("limit", 10)), 100)))
+    return Response(leaders(sport, competition_id=int_param(p, "competition"), category=p.get("category"),
+                            limit=int_param(p, "limit", 10, maximum=100)))
 
 
 @extend_schema(responses=OpenApiTypes.OBJECT, tags=["health"])

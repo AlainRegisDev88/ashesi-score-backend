@@ -31,7 +31,7 @@ def dashboard(request):
     if is_super_admin(user):
         sport = request.query_params.get("sport")
         if sport:
-            key = "sport_id" if sport.isdigit() else "sport__slug"
+            key = "sport_id" if sport.isdecimal() else "sport__slug"
             matches = matches.filter(**{key: sport})
             news = news.filter(**{key: sport})
     elif user.role == "ADMIN":

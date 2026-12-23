@@ -1,6 +1,6 @@
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
@@ -9,7 +9,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from core.audit import AuditedViewSetMixin, log_action, snapshot
-from core.filters import SportParamMixin
+from core.filters import SportParamMixin, date_param, int_param
 from core.models import AuditLog
 from core.permissions import ReadOnlyOrSportStaff, ReadOnlyOrSuperAdmin, is_admin_of, is_super_admin
 
@@ -64,26 +64,24 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
         if p.get("status"):
             qs = qs.filter(status__in=[s.strip().upper() for s in p["status"].split(",")])
         if p.get("competition"):
-            qs = qs.filter(competition_id=p["competition"])
+            qs = qs.filter(competition_id=int_param(p, "competition"))
         if p.get("friendly") in ("true", "false"):
             qs = qs.filter(competition__isnull=p["friendly"] == "true")
         for key, field in (("stage", "stage_id"), ("group", "group_id"),
                            ("knockout_tie", "knockout_tie_id")):
             if p.get(key):
-                qs = qs.filter(**{field: p[key]})
+                qs = qs.filter(**{field: int_param(p, key)})
         if p.get("team"):
             t = p["team"]
-            qs = qs.filter(Q(home_team_id=t) | Q(away_team_id=t)) if t.isdigit() else \
+            qs = qs.filter(Q(home_team_id=t) | Q(away_team_id=t)) if t.isdecimal() else \
                 qs.filter(Q(home_team__slug=t) | Q(away_team__slug=t))
         if p.get("venue"):
             v = p["venue"]
-            qs = qs.filter(venue_id=v) if v.isdigit() else qs.filter(venue__slug=v)
+            qs = qs.filter(venue_id=v) if v.isdecimal() else qs.filter(venue__slug=v)
         for key, lookup in (("date", "scheduled_at__date"), ("date_from", "scheduled_at__date__gte"),
                             ("date_to", "scheduled_at__date__lte")):
-            if p.get(key):
-                day = parse_date(p[key])
-                if day is None:
-                    raise ValidationError({key: "Use YYYY-MM-DD."})
+            day = date_param(p, key)
+            if day is not None:
                 qs = qs.filter(**{lookup: day})
         if p.get("assigned") == "me":
             user = self.request.user
@@ -119,21 +117,28 @@ class MatchViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
         return self._respond(match, status.HTTP_201_CREATED)
 
     def update(self, request, *args, **kwargs):
-        match = self.get_object()
-        services.require_admin(request.user, match)
-        serializer = self.get_serializer(match, data=request.data, partial=kwargs.get("partial", False))
-        serializer.is_valid(raise_exception=True)
-        before = snapshot(match)
-        match = serializer.save()
-        log_action(request.user, AuditLog.Action.UPDATE, match, before, snapshot(match))
+        # Saving writes the whole row, so edit the locked, current one: otherwise a goal
+        # logged while the form was being saved would be overwritten with the old score.
+        with transaction.atomic():
+            match = services.lock_match(self.get_object().pk)
+            services.require_admin(request.user, match)
+            serializer = self.get_serializer(match, data=request.data,
+                                             partial=kwargs.get("partial", False))
+            serializer.is_valid(raise_exception=True)
+            before = snapshot(match)
+            match = serializer.save()
+            log_action(request.user, AuditLog.Action.UPDATE, match, before, snapshot(match))
         return self._respond(match)
 
     def destroy(self, request, *args, **kwargs):
-        match = self.get_object()
-        services.require_admin(request.user, match)
-        if match.status != Match.Status.SCHEDULED and not is_super_admin(request.user):
-            raise ValidationError("Only scheduled matches can be deleted; cancel it instead.")
-        return super().destroy(request, *args, **kwargs)
+        with transaction.atomic():
+            match = services.lock_match(self.get_object().pk)
+            services.require_admin(request.user, match)
+            started = match.status != Match.Status.SCHEDULED or match.started_at is not None
+            if started and not is_super_admin(request.user):
+                raise ValidationError("Only matches that haven't started can be deleted; cancel it instead.")
+            self.perform_destroy(match)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     # ---------------------------------------------------------------- live actions
 

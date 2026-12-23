@@ -7,7 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from core.audit import AuditedViewSetMixin, log_action, snapshot
-from core.filters import SportParamMixin
+from core.filters import SportParamMixin, int_param
 from core.models import AuditLog
 from core.permissions import ReadOnlyOrSuperAdmin
 
@@ -46,7 +46,7 @@ class TeamViewSet(SportParamMixin, AuditedViewSetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["get"])
     def stats(self, request, slug=None):
         team = self.get_object()
-        return Response(stats.team_stats(team, competition_id=request.query_params.get("competition")))
+        return Response(stats.team_stats(team, competition_id=int_param(request.query_params, "competition")))
 
 
 class ManagerViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
@@ -71,10 +71,10 @@ class PlayerViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
         params = self.request.query_params
         current = {"squad_memberships__end_date__isnull": True}
         if params.get("team"):
-            key = "squad_memberships__team_id" if params["team"].isdigit() else "squad_memberships__team__slug"
+            key = "squad_memberships__team_id" if params["team"].isdecimal() else "squad_memberships__team__slug"
             qs = qs.filter(**current, **{key: params["team"]})
         if params.get("sport"):
-            key = "squad_memberships__sport_id" if params["sport"].isdigit() else "squad_memberships__sport__slug"
+            key = "squad_memberships__sport_id" if params["sport"].isdecimal() else "squad_memberships__sport__slug"
             qs = qs.filter(**current, **{key: params["sport"]})
         if params.get("position"):
             qs = qs.filter(**current, squad_memberships__position__code=params["position"])
@@ -94,8 +94,8 @@ class PlayerViewSet(AuditedViewSetMixin, viewsets.ModelViewSet):
         p = request.query_params
         return Response(stats.player_stats(
             player,
-            competition_id=p.get("competition"),
-            team_id=p.get("team"),
+            competition_id=int_param(p, "competition"),
+            team_id=int_param(p, "team"),
             include_friendlies=p.get("include_friendlies", "true").lower() != "false",
         ))
 

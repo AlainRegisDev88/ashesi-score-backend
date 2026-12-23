@@ -142,9 +142,6 @@ def test_knockout_winner_advances(api, superadmin, teams, venue, football):
         c.post(f"/api/v1/matches/{leg2.id}/events/", {"event_type": et(football, code).id,
                                                       "team": teams[1].id,
                                                       "player": teams[1].roster[1].id})
-    from matches.services import update_knockout_tie
-    leg2.refresh_from_db()
-    update_knockout_tie(leg2)
     tie.refresh_from_db()
     final_tie.refresh_from_db()
     assert tie.winner_team_id == teams[1].id and final_tie.home_team_id == teams[1].id
